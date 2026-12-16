@@ -60,7 +60,7 @@ void AMazeCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCompo
         return;
     }
 
-    if (!ensure(InputContext && LookAction && MoveAction && ToggleMapAction))
+    if (!ensure(InputContext && LookAction && MoveAction))
     {
         return;
     }
@@ -71,7 +71,10 @@ void AMazeCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCompo
     }
     Input->BindAction(LookAction, ETriggerEvent::Triggered, this, &AMazeCharacter::Look);
     Input->BindAction(MoveAction, ETriggerEvent::Triggered, this, &AMazeCharacter::Move);
-    Input->BindAction(ToggleMapAction, ETriggerEvent::Started, this, &AMazeCharacter::ToggleMap);
+    if (ToggleMapAction)
+    {
+        Input->BindAction(ToggleMapAction, ETriggerEvent::Started, this, &AMazeCharacter::ToggleMap);
+    }
     Subsystem->AddMappingContext(InputContext, MappingPriority);
 
     Player->SetShowMouseCursor(false);

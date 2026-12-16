@@ -11,11 +11,13 @@
 #include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
 #include "EnhancedActionKeyMapping.h"
+#include "EnhancedInputComponent.h"
 #include "EnhancedPlayerInput.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/InputDeviceLibrary.h"
 #include "GameFramework/PlayerController.h"
 #include "Generation/MazeGrid.h"
+#include "InputAction.h"
 #include "InputKeyEventArgs.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/CommandLine.h"
@@ -167,6 +169,22 @@ bool FMazeMovementTest::RunTest(const FString& Parameters)
     const FRotator Start = Player->GetControlRotation();
     const FVector Origin = Character->GetActorLocation();
     CheckMappings(1);
+    {
+        TGuardValue<TObjectPtr<UInputAction>> RestoreMapAction(Character->ToggleMapAction, nullptr);
+        UEnhancedInputComponent* CoreInput = NewObject<UEnhancedInputComponent>(Character);
+        Character->SetupPlayerInputComponent(CoreInput);
+        bool bMove = false;
+        bool bLook = false;
+        for (const auto& Binding : CoreInput->GetActionEventBindings())
+        {
+            bMove |= Binding->GetAction() == Character->MoveAction;
+            bLook |= Binding->GetAction() == Character->LookAction;
+        }
+        TestTrue(TEXT("Movement and look bind without a map action"), bMove && bLook);
+        TestEqual(TEXT("Only core actions are bound"), CoreInput->GetActionEventBindings().Num(), 2);
+        // The controller also polls additional input components owned by its pawn.
+        CoreInput->DestroyComponent();
+    }
     Player->UnPossess();
     ADD_LATENT_AUTOMATION_COMMAND(FWaitForEngineFramesCommand(2));
     ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([CheckMappings, Player, Character] {

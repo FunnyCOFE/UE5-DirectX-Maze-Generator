@@ -154,7 +154,7 @@ void AMazeMapHUD::DrawHUD()
     if (Size > Style.MinHintSize)
     {
         const AMazeCharacter* Character = Cast<AMazeCharacter>(PlayerOwner->GetPawn());
-        if (Character && Character->InputContext)
+        if (Character && Character->InputContext && Character->ToggleMapAction)
         {
             for (const auto& Mapping : Character->InputContext->GetMappings())
             {

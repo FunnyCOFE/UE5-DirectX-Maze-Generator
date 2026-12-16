@@ -9,6 +9,7 @@
 #include "Tests/AutomationEditorCommon.h"
 #include "Tests/MazeWorldChecks.h"
 #include "ToolMenus.h"
+#include "Widgets/Input/SEditableText.h"
 #include "Widgets/Input/SSlider.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMazeToolbarTest, "MazeExplorer.Editor.PlayToolbar",
@@ -28,19 +29,35 @@ bool FMazeToolbarTest::RunTest(const FString& Parameters)
 
     const TSharedRef<SWidget> Controls = Entry->MakeCustomWidget.Execute({}, {});
     TArray<SWidget*> Sliders;
-    TFunction<void(SWidget&)> FindSliders = [&](SWidget& Widget)
+    ISlateEditableTextWidget* SeedField = nullptr;
+    TFunction<void(SWidget&)> FindControls = [&](SWidget& Widget)
     {
         if (Widget.GetType() == "SSlider")
         {
             Sliders.Add(&Widget);
         }
-        Widget.GetChildren()->ForEachWidget(FindSliders);
+        else if (Widget.GetType() == "SEditableText" && Sliders.Num() == 2)
+        {
+            SeedField = static_cast<SEditableText*>(&Widget);
+        }
+        Widget.GetChildren()->ForEachWidget(FindControls);
     };
-    FindSliders(Controls.Get());
-    if (!TestEqual(TEXT("Size and seed sliders"), Sliders.Num(), 2))
+    FindControls(Controls.Get());
+    if (!TestEqual(TEXT("Size and seed sliders"), Sliders.Num(), 2) ||
+        !TestNotNull(TEXT("Seed field"), SeedField))
     {
         return false;
     }
+
+    SeedField->OnTextCommitted(FText::GetEmpty(), ETextCommit::OnUserMovedFocus);
+    TestFalse(TEXT("Leaving Default untouched preserves the Blueprint seed"), Options.bOverrideSeed);
+    SeedField->OnTextCommitted(FText::FromString(TEXT("-42")), ETextCommit::OnUserMovedFocus);
+    TestTrue(TEXT("Editing on focus loss selects a fixed seed"), Options.bOverrideSeed && Options.Seed == -42);
+    SeedField->OnTextCommitted(FText::GetEmpty(), ETextCommit::OnUserMovedFocus);
+    TestTrue(TEXT("Clearing a fixed seed selects random"), Options.bOverrideSeed && !Options.Seed);
+    Options = FMazeLaunchOptions{};
+    SeedField->OnTextCommitted(FText::GetEmpty(), ETextCommit::OnEnter);
+    TestTrue(TEXT("Enter on an empty field explicitly selects random"), Options.bOverrideSeed && !Options.Seed);
 
     const FGeometry Geometry = FGeometry::MakeRoot(FVector2f(120.f, 20.f), FSlateLayoutTransform());
     const TFunction<void(float)> ClickBoth = [&](float X)

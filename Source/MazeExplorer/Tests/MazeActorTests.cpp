@@ -5,7 +5,9 @@
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
 #include "CollisionShape.h"
+#include "Components/CapsuleComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
+#include "Components/PointLightComponent.h"
 #include "Components/SpotLightComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
@@ -24,6 +26,7 @@
 #include "Misc/Paths.h"
 #include "Misc/ScopeExit.h"
 #include "Tests/AutomationCommon.h"
+#include "Tests/MazeWorldChecks.h"
 #include "UnrealClient.h"
 
 // Frame the maze with a one-cell margin, +X right and +Y down. On success the
@@ -236,9 +239,14 @@ bool FMazeSettingsTest::RunTest(const FString& Parameters)
         TestEqual(TEXT("Custom light intensity"), Light->Intensity, 14.f);
     }
     UBoxComponent* Trigger = Maze->FindComponentByClass<UBoxComponent>();
-    if (!TestNotNull(TEXT("Exit trigger"), Trigger)) { return false; }
+    UPointLightComponent* ExitLight = FindObjectFast<UPointLightComponent>(Maze, TEXT("ExitLight"));
+    APlayerController* Player = World->GetFirstPlayerController();
+    ACharacter* Character = Player ? Player->GetCharacter() : nullptr;
+    if (!TestNotNull(TEXT("Exit trigger"), Trigger) || !TestNotNull(TEXT("Exit light"), ExitLight) ||
+        !TestNotNull(TEXT("Player character"), Character)) { return false; }
     TestEqual(TEXT("Custom trigger inset"), Trigger->GetUnscaledBoxExtent(), FVector(80.0, 80.0, 100.0));
-    TestTrue(TEXT("Exit reachable from floor"), Trigger->GetRelativeLocation().Z - Trigger->GetUnscaledBoxExtent().Z < 88.0);
+    TestTrue(TEXT("High ceiling keeps trigger below light"), Trigger->GetComponentLocation().Z < ExitLight->GetComponentLocation().Z);
+    MazeTests::CheckExitPlacement(*this, *Maze, Layout.Exit, *Trigger, *ExitLight, *Character->GetCapsuleComponent());
     return true;
 }
 

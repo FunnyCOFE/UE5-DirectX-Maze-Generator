@@ -110,8 +110,13 @@ static void AddMazeControls(FToolMenuSection& Section)
                     }
                     return true;
                 })
-                .OnTextCommitted_Lambda([&Options](const FText& Text, ETextCommit::Type)
+                .OnTextCommitted_Lambda([&Options](const FText& Text, ETextCommit::Type Commit)
                 {
+                    // Slate commits on focus loss even when the empty Default field was untouched.
+                    if (Text.IsEmpty() && !Options.Seed && Commit != ETextCommit::OnEnter)
+                    {
+                        return;
+                    }
                     Options.Seed = FMazeLaunchOptions::ParseInteger(Text.ToString());
                     Options.bOverrideSeed = true;
                     Options.bInvalidSeed = false;

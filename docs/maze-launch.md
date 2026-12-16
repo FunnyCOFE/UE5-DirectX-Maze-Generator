@@ -4,7 +4,7 @@
 
 Use the **Maze Size** and **Seed** sliders beside Play in the Level Editor, or type exact numbers in the adjacent fields. Size defaults to 31 and ranges from 5 to 101 cells. Seed accepts any signed 32-bit integer, including zero. Clear the seed field to return to **Random**.
 
-**Default** uses the generation settings on [BP_MazeGameMode](../Content/Blueprints/BP_MazeGameMode.uasset). Editing a field overrides that setting for Play In Editor. Clearing a fixed seed selects random generation even if the Blueprint uses a fixed seed. Click **Use class defaults** to clear session overrides.
+**Default** uses the generation settings on [BP_MazeGameMode](../Content/Blueprints/BP_MazeGameMode.uasset). Leaving the seed field untouched preserves the Blueprint setting. To select **Random** even when the Blueprint uses a fixed seed, clear a typed seed or press Enter in the empty field. Click **Use class defaults** to clear session overrides.
 
 The controls start with the editor's command-line values if supplied. Changes apply on the next Play In Editor run and last until you close the editor. Standalone and packaged games use their own launch options.
 

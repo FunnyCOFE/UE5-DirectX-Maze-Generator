@@ -74,6 +74,30 @@ bool FMazeLaunchOptionsTest::RunTest(const FString& Parameters)
     return true;
 }
 
+void MazeTests::CheckExitPlacement(FAutomationTestBase& Test, AMazeActor& Maze, FIntPoint ExitCell,
+    const UBoxComponent& Trigger, const UPointLightComponent& Light, const UCapsuleComponent& Capsule)
+{
+    const FVector ExitFloor = Maze.CellToWorld(ExitCell);
+    const FVector Center = ExitFloor + FVector(0.0, 0.0, Maze.Geometry.WallHeightCm * 0.5);
+    Test.TestTrue(TEXT("Exit light at wall midpoint"), Light.GetComponentLocation().Equals(Center, 0.1));
+    const FVector TriggerCenter = Trigger.GetComponentLocation();
+    const double ExtentZ = Trigger.GetScaledBoxExtent().Z;
+    Test.TestTrue(TEXT("Trigger centered in exit cell"), FVector::Dist2D(TriggerCenter, ExitFloor) < 0.1);
+    Test.TestTrue(TEXT("Trigger overlaps a grounded capsule vertically"),
+        TriggerCenter.Z - ExtentZ < ExitFloor.Z + 2.0 * Capsule.GetScaledCapsuleHalfHeight() &&
+        TriggerCenter.Z + ExtentZ > ExitFloor.Z);
+
+    UInstancedStaticMeshComponent* Diamond = FindObjectFast<UInstancedStaticMeshComponent>(&Maze, TEXT("ExitMarker"));
+    if (Test.TestNotNull(TEXT("Exit marker"), Diamond))
+    {
+        Test.TestTrue(TEXT("Visible nonblocking marker"), Diamond->IsVisible() && Diamond->GetInstanceCount() > 0
+            && !Diamond->IsCollisionEnabled() && Diamond->GetMaterial(0) != nullptr);
+        Test.TestTrue(TEXT("Marker in exit cell at light height"),
+            FVector::Dist2D(Diamond->GetComponentLocation(), Center) <= Maze.Geometry.CellSizeCm * 0.5 &&
+            FMath::IsNearlyEqual(Diamond->GetComponentLocation().Z, Center.Z, 0.1));
+    }
+}
+
 // Inspect the live world without generating a second layout or relying on wall collision.
 void MazeTests::CheckMazeWorld(FAutomationTestBase& Test, UWorld* World, bool bCompleteMaze)
 {
@@ -103,18 +127,13 @@ void MazeTests::CheckMazeWorld(FAutomationTestBase& Test, UWorld* World, bool bC
         !Mode->IsOpenCell({-1, 0}));
     UBoxComponent* Trigger = Maze->FindComponentByClass<UBoxComponent>();
     UPointLightComponent* Light = FindObjectFast<UPointLightComponent>(Maze, TEXT("ExitLight"));
-    UInstancedStaticMeshComponent* Diamond = FindObjectFast<UInstancedStaticMeshComponent>(Maze, TEXT("ExitMarker"));
-    if (!Test.TestNotNull(TEXT("Exit trigger"), Trigger) || !Test.TestNotNull(TEXT("Exit light"), Light)
-        || !Test.TestNotNull(TEXT("Exit marker"), Diamond))
+    if (!Test.TestNotNull(TEXT("Exit trigger"), Trigger) || !Test.TestNotNull(TEXT("Exit light"), Light))
     {
         return;
     }
     Test.TestTrue(TEXT("Fresh maze starts with armed blue exit"), Trigger->IsCollisionEnabled()
         && Light->GetLightColor().B > Light->GetLightColor().G);
-    Test.TestTrue(TEXT("Visible nonblocking marker"), Diamond->IsVisible() && Diamond->GetInstanceCount() > 0
-        && !Diamond->IsCollisionEnabled() && Diamond->GetMaterial(0) != nullptr);
-    Test.TestTrue(TEXT("Light and marker in trigger cell"), Light->GetComponentLocation().Equals(Trigger->GetComponentLocation())
-        && FVector::Dist(Diamond->GetComponentLocation(), Trigger->GetComponentLocation()) < Maze->Geometry.CellSizeCm * 0.5);
+    CheckExitPlacement(Test, *Maze, Mode->GetExitCell(), *Trigger, *Light, *Character->GetCapsuleComponent());
     UInstancedStaticMeshComponent* Walls = Cast<UInstancedStaticMeshComponent>(Maze->GetRootComponent());
     UStaticMeshComponent* FloorMesh = Cast<UStaticMeshComponent>(Maze->GetDefaultSubobjectByName(TEXT("Floor")));
     if (!Test.TestNotNull(TEXT("Wall batch"), Walls) || !Test.TestNotNull(TEXT("Floor"), FloorMesh))
