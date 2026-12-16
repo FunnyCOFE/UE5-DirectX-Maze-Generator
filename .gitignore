@@ -1,0 +1,24 @@
+# Unreal Engine 5.9 generated files
+/Binaries/
+/DerivedDataCache/
+/Intermediate/
+/Saved/
+/Builds/
+/Plugins/**/Binaries/
+/Plugins/**/Intermediate/
+/Content/Developers/
+
+# Generated IDE and workspace files
+/.vs/
+/.vscode/
+/.idea/
+/.vsconfig
+/compile_commands.json
+*.sln
+*.slnx
+*.VC.db
+*.VC.opendb
+*.suo
+*.user
+*.xcworkspace/
+*.xcodeproj/
