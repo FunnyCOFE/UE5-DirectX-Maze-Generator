@@ -2,9 +2,13 @@
 
 Explore a sealed, randomly generated maze in first person. Each launch starts you facing an open passage. Turn around to see the amber house at the start. Find the blue diamond and enter its cell to turn the light green. You can keep exploring after that.
 
-## Play the local build
+## Play the Windows build
 
-On 64-bit Windows, run **`Builds\Win64\MazeExplorer.exe`**. Keep the entire `Win64` directory together, including `Engine` and `MazeExplorer`. The game runs independently of the editor. Use a DirectX 12 capable GPU with a current driver and the x64 Visual C++ runtime. The build is for local single-player review.
+1. Download [MazeExplorer-Win64.zip](MazeExplorer-Win64.zip) (about 308 MB). If you cloned the repository and the ZIP is a small text file, install Git LFS and run `git lfs pull` from the repository root.
+2. Right-click the ZIP and choose **Extract All**. Keep the `Engine` and `MazeExplorer` folders alongside the launcher.
+3. Open the extracted `Win64` folder and run **`MazeExplorer.exe`**.
+
+The game runs on 64-bit Windows with a DirectX 12 capable GPU, a current graphics driver and the x64 Visual C++ runtime. You can play without installing Unreal Editor.
 
 | Input | Action |
 | --- | --- |
@@ -68,11 +72,15 @@ $archive = "$PWD\Builds\Win64"
 if ($LASTEXITCODE) { throw 'Win64 packaging failed' }
 ```
 
-Unreal Automation Tool builds the editor and native game targets, cooks Entry and its dependencies, stages the build under `Saved\StagedBuilds\Windows`, then packages and archives it. Look for `BUILD SUCCESSFUL`. The archive's `Manifest_UFSFiles_Win64.txt` should include Entry, Cube, BasicShapeMaterial and M_Maze, the four maze Blueprints and the input assets. Development includes the client automation suite. Keep generated builds and reports out of source control.
+Unreal Automation Tool builds the editor and native game targets, cooks Entry and its dependencies, stages the build under `Saved\StagedBuilds\Windows`, then packages and archives it. Look for `BUILD SUCCESSFUL`. The archive's `Manifest_UFSFiles_Win64.txt` should include Entry, Cube, BasicShapeMaterial and M_Maze, the four maze Blueprints and the input assets. Development includes the client automation suite.
+
+The local build creates `Builds\Win64\MazeExplorer.exe`. Git ignores this output and the test reports. The ZIP at the repository root is tracked separately with Git LFS.
 
 ## Verify the archive
 
-Run the following from the same project root after packaging, with the editor closed.
+The verification script and replay example below expect `Builds\Win64\MazeExplorer.exe`. To use the downloaded ZIP, extract it directly into the project's `Builds` folder. If you built from source using the command above, the game is already in place.
+
+Close the editor and run the following from the project root.
 
 ```powershell
 .\Scripts\Test-MazePackage.ps1
