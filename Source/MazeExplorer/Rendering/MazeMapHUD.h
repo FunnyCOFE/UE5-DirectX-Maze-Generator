@@ -78,7 +78,6 @@ class AMazeMapHUD : public AHUD
 
 public:
     virtual void BeginPlay() override;
-    virtual void EndPlay(const EEndPlayReason::Type Reason) override;
     virtual void DrawHUD() override;
     const UTexture2D* GetVisibleMap() const { return bVisible ? MapTexture.Get() : nullptr; }
 

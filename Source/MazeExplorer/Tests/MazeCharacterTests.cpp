@@ -7,7 +7,6 @@
 #include "Components/BoxComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/PointLightComponent.h"
-#include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
 #include "EnhancedActionKeyMapping.h"
@@ -24,6 +23,7 @@
 #include "Misc/Parse.h"
 #include "Rendering/MazeActor.h"
 #include "Tests/AutomationCommon.h"
+#include "Tests/MazeTestHelpers.h"
 #include "UnrealClient.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMazeMouseLookTest, "MazeExplorer.Player.MouseLook",
@@ -31,32 +31,28 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMazeMouseLookTest, "MazeExplorer.Player.MouseL
 
 bool FMazeMouseLookTest::RunTest(const FString& Parameters)
 {
-    UWorld* World = GEngine->GetCurrentPlayWorld();
-    APlayerController* Player = World ? World->GetFirstPlayerController() : nullptr;
-    AMazeCharacter* Character = Player ? Cast<AMazeCharacter>(Player->GetPawn()) : nullptr;
-    UGameViewportClient* Client = World ? World->GetGameViewport() : nullptr;
-    if (!TestNotNull(TEXT("Possessed maze character"), Character) ||
-        !TestNotNull(TEXT("Game viewport"), Client ? Client->Viewport : nullptr))
+    const MazeTests::FPlayerContext Context;
+    if (!Context.Validate(*this))
     {
         return false;
     }
 
-    UCameraComponent* Camera = Character->FindComponentByClass<UCameraComponent>();
-    UCapsuleComponent* Capsule = Character->GetCapsuleComponent();
+    UCameraComponent* Camera = Context.Character->FindComponentByClass<UCameraComponent>();
+    UCapsuleComponent* Capsule = Context.Character->GetCapsuleComponent();
     if (!TestNotNull(TEXT("First-person camera"), Camera))
     {
         return false;
     }
     TestTrue(TEXT("Active camera attached to capsule"), Camera->IsActive() && Camera->GetAttachParent() == Capsule);
-    TestTrue(TEXT("Game captures mouse"), Client->IsInPermanentCapture() && !Player->ShouldShowMouseCursor());
+    TestTrue(TEXT("Game captures mouse"), Context.Client->IsInPermanentCapture() && !Context.Player->ShouldShowMouseCursor());
 
-    const FRotator Start = Player->GetControlRotation();
+    const FRotator Start = Context.Player->GetControlRotation();
     const TFunction<void(const TCHAR*, double, double)> CheckView =
-        [this, Player, Camera, Capsule, Start](const TCHAR* Step, double Yaw, double Pitch)
+        [this, Context, Camera, Capsule, Start](const TCHAR* Step, double Yaw, double Pitch)
     {
         FVector Eye;
         FRotator View;
-        Player->GetPlayerViewPoint(Eye, View);
+        Context.Player->GetPlayerViewPoint(Eye, View);
         const FVector Offset = Eye - Capsule->GetComponentLocation();
         AddInfo(FString::Printf(TEXT("%s: yaw delta=%.2f pitch=%.2f roll=%.2f eye offset=%s"), Step,
             FRotator::NormalizeAxis(View.Yaw - Start.Yaw), FRotator::NormalizeAxis(View.Pitch),
@@ -70,14 +66,14 @@ bool FMazeMouseLookTest::RunTest(const FString& Parameters)
 
     // Send raw viewport samples through the mouse pairing, mapping and normal controller tick.
     const TFunction<void(const TCHAR*, float, float, double, double)> MoveMouse =
-        [Client, CheckView](const TCHAR* Step, float X, float Y, double Yaw, double Pitch)
+        [Context, CheckView](const TCHAR* Step, float X, float Y, double Yaw, double Pitch)
     {
-        ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Client, X, Y] {
+        ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Context, X, Y] {
             const FInputDeviceId Device = UInputDeviceLibrary::GetDefaultInputDevice();
-            const float Seconds = Client->GetWorld()->GetDeltaSeconds();
+            const float Seconds = Context.Client->GetWorld()->GetDeltaSeconds();
             const uint64 Timestamp = FPlatformTime::Cycles64();
-            Client->InputAxis(FInputKeyEventArgs(Client->Viewport, Device, EKeys::MouseX, X, Seconds, 1, Timestamp));
-            Client->InputAxis(FInputKeyEventArgs(Client->Viewport, Device, EKeys::MouseY, Y, Seconds, 1, Timestamp));
+            Context.Client->InputAxis(FInputKeyEventArgs(Context.Client->Viewport, Device, EKeys::MouseX, X, Seconds, 1, Timestamp));
+            Context.Client->InputAxis(FInputKeyEventArgs(Context.Client->Viewport, Device, EKeys::MouseY, Y, Seconds, 1, Timestamp));
             return true;
         }));
         ADD_LATENT_AUTOMATION_COMMAND(FWaitForEngineFramesCommand(2));
@@ -94,27 +90,27 @@ bool FMazeMouseLookTest::RunTest(const FString& Parameters)
 
     if (FParse::Param(FCommandLine::Get(), TEXT("MazeWindowFocus")))
     {
-        ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, Client] {
-            TestTrue(TEXT("Captured on launch"), Client->Viewport->HasFocus() && Client->Viewport->HasMouseCapture());
+        ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, Context] {
+            TestTrue(TEXT("Captured on launch"), Context.Client->Viewport->HasFocus() && Context.Client->Viewport->HasMouseCapture());
             AddInfo(TEXT("Waiting for window deactivation"));
             return true;
         }));
-        ADD_LATENT_AUTOMATION_COMMAND(FUntilCommand([this, Client] {
-            if (Client->Viewport->HasMouseCapture()) { return false; }
+        ADD_LATENT_AUTOMATION_COMMAND(FUntilCommand([this, Context] {
+            if (Context.Client->Viewport->HasMouseCapture()) { return false; }
             AddInfo(TEXT("Viewport released mouse capture"));
             return true;
         }, [this] { AddError(TEXT("Capture not released")); return true; }, 20.f));
-        ADD_LATENT_AUTOMATION_COMMAND(FUntilCommand([this, Client] {
-            if (!Client->Viewport->HasFocus() || !Client->Viewport->HasMouseCapture()) { return false; }
+        ADD_LATENT_AUTOMATION_COMMAND(FUntilCommand([this, Context] {
+            if (!Context.Client->Viewport->HasFocus() || !Context.Client->Viewport->HasMouseCapture()) { return false; }
             AddInfo(TEXT("Viewport regained focus and mouse capture"));
             return true;
         }, [this] { AddError(TEXT("Capture not restored")); return true; }, 20.f));
     }
     else
     {
-        ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Client] {
-            Client->LostFocus(Client->Viewport);
-            Client->ReceivedFocus(Client->Viewport);
+        ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Context] {
+            Context.Client->LostFocus(Context.Client->Viewport);
+            Context.Client->ReceivedFocus(Context.Client->Viewport);
             return true;
         }));
     }
@@ -142,17 +138,13 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMazeMovementTest, "MazeExplorer.Player.Movemen
 
 bool FMazeMovementTest::RunTest(const FString& Parameters)
 {
-    UWorld* World = GEngine->GetCurrentPlayWorld();
-    APlayerController* Player = World ? World->GetFirstPlayerController() : nullptr;
-    AMazeCharacter* Character = Player ? Cast<AMazeCharacter>(Player->GetPawn()) : nullptr;
-    UGameViewportClient* Client = World ? World->GetGameViewport() : nullptr;
-    if (!TestNotNull(TEXT("Possessed maze character"), Character) ||
-        !TestNotNull(TEXT("Game viewport"), Client ? Client->Viewport : nullptr))
+    const MazeTests::FPlayerContext Context;
+    if (!Context.Validate(*this))
     {
         return false;
     }
 
-    UEnhancedPlayerInput* Input = CastChecked<UEnhancedPlayerInput>(Player->PlayerInput);
+    UEnhancedPlayerInput* Input = CastChecked<UEnhancedPlayerInput>(Context.Player->PlayerInput);
     const TFunction<void(int32)> CheckMappings = [this, Input](int32 Expected)
     {
         for (const FKey& Key : {EKeys::W, EKeys::S, EKeys::A, EKeys::D, EKeys::M, EKeys::Mouse2D})
@@ -166,30 +158,30 @@ bool FMazeMovementTest::RunTest(const FString& Parameters)
         }
         AddInfo(FString::Printf(TEXT("Checked W, S, A, D, M and Mouse2D for %d mapping(s) each"), Expected));
     };
-    const FRotator Start = Player->GetControlRotation();
-    const FVector Origin = Character->GetActorLocation();
+    const FRotator Start = Context.Player->GetControlRotation();
+    const FVector Origin = Context.Character->GetActorLocation();
     CheckMappings(1);
     {
-        TGuardValue<TObjectPtr<UInputAction>> RestoreMapAction(Character->ToggleMapAction, nullptr);
-        UEnhancedInputComponent* CoreInput = NewObject<UEnhancedInputComponent>(Character);
-        Character->SetupPlayerInputComponent(CoreInput);
+        TGuardValue<TObjectPtr<UInputAction>> RestoreMapAction(Context.Character->ToggleMapAction, nullptr);
+        UEnhancedInputComponent* CoreInput = NewObject<UEnhancedInputComponent>(Context.Character);
+        Context.Character->SetupPlayerInputComponent(CoreInput);
         bool bMove = false;
         bool bLook = false;
         for (const auto& Binding : CoreInput->GetActionEventBindings())
         {
-            bMove |= Binding->GetAction() == Character->MoveAction;
-            bLook |= Binding->GetAction() == Character->LookAction;
+            bMove |= Binding->GetAction() == Context.Character->MoveAction;
+            bLook |= Binding->GetAction() == Context.Character->LookAction;
         }
         TestTrue(TEXT("Movement and look bind without a map action"), bMove && bLook);
         TestEqual(TEXT("Only core actions are bound"), CoreInput->GetActionEventBindings().Num(), 2);
         // The controller also polls additional input components owned by its pawn.
         CoreInput->DestroyComponent();
     }
-    Player->UnPossess();
+    Context.Player->UnPossess();
     ADD_LATENT_AUTOMATION_COMMAND(FWaitForEngineFramesCommand(2));
-    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([CheckMappings, Player, Character] {
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([CheckMappings, Context] {
         CheckMappings(0);
-        Player->Possess(Character);
+        Context.Player->Possess(Context.Character);
         return true;
     }));
     ADD_LATENT_AUTOMATION_COMMAND(FWaitForEngineFramesCommand(2));
@@ -198,7 +190,7 @@ bool FMazeMovementTest::RunTest(const FString& Parameters)
         return true;
     }));
 
-    UCharacterMovementComponent* Movement = Character->GetCharacterMovement();
+    UCharacterMovementComponent* Movement = Context.Character->GetCharacterMovement();
     const TFunction<void(TArray<FKey>, FRotator, FVector, bool)> CheckMove =
         [=, this](TArray<FKey> Keys, FRotator View, FVector Expected, bool bFullSpeed)
     {
@@ -209,9 +201,9 @@ bool FMazeMovementTest::RunTest(const FString& Parameters)
         }
         Label += FString::Printf(TEXT(" yaw=%.1f pitch=%.1f"), View.Yaw, View.Pitch);
         ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([=] {
-            Character->SetActorLocation(Origin, false, nullptr, ETeleportType::TeleportPhysics);
-            Player->SetControlRotation(View);
-            SendMazeKeys(Client, Keys, IE_Pressed);
+            Context.Character->SetActorLocation(Origin, false, nullptr, ETeleportType::TeleportPhysics);
+            Context.Player->SetControlRotation(View);
+            SendMazeKeys(Context.Client, Keys, IE_Pressed);
             return true;
         }));
         ADD_LATENT_AUTOMATION_COMMAND(FWaitForEngineFramesCommand(2));
@@ -222,12 +214,12 @@ bool FMazeMovementTest::RunTest(const FString& Parameters)
             }, 1.f));
         }
         ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([=, this] {
-            const FVector Delta = Character->GetActorLocation() - Origin;
+            const FVector Delta = Context.Character->GetActorLocation() - Origin;
             const FVector Velocity = Movement->Velocity;
-            const FVector Applied = Character->GetLastMovementInputVector();
+            const FVector Applied = Context.Character->GetLastMovementInputVector();
             AddInfo(FString::Printf(TEXT("%s input=%s delta=%s speed=%.2f acceleration=%.2f"), *Label,
                 *Applied.ToString(), *Delta.ToString(), Velocity.Size(), Movement->GetCurrentAcceleration().Size()));
-            TestTrue(Label + TEXT(" camera"), Player->PlayerCameraManager->GetCameraRotation().Equals(View, 0.01));
+            TestTrue(Label + TEXT(" camera"), Context.Player->PlayerCameraManager->GetCameraRotation().Equals(View, 0.01));
             TestTrue(Label + TEXT(" input"), Applied.Equals(Expected, 0.001));
             TestTrue(Label + TEXT(" travel"), Delta.GetSafeNormal2D().Equals(Expected, 0.001));
             TestTrue(Label + TEXT(" velocity"), Velocity.GetSafeNormal().Equals(Expected, 0.001));
@@ -238,17 +230,17 @@ bool FMazeMovementTest::RunTest(const FString& Parameters)
             {
                 TestTrue(Label + TEXT(" walk speed"), FMath::Abs(Velocity.Size() - Movement->MaxWalkSpeed) < 0.1);
             }
-            SendMazeKeys(Client, Keys, IE_Released);
+            SendMazeKeys(Context.Client, Keys, IE_Released);
             return true;
         }));
         ADD_LATENT_AUTOMATION_COMMAND(FUntilCommand([=, this] {
-            if (!Movement->Velocity.IsNearlyZero() || !Character->GetLastMovementInputVector().IsNearlyZero())
+            if (!Movement->Velocity.IsNearlyZero() || !Context.Character->GetLastMovementInputVector().IsNearlyZero())
             {
                 return false;
             }
             if (bFullSpeed)
             {
-                AddInfo(Label + TEXT(" stopped after release at delta=") + (Character->GetActorLocation() - Origin).ToString());
+                AddInfo(Label + TEXT(" stopped after release at delta=") + (Context.Character->GetActorLocation() - Origin).ToString());
             }
             return true;
         }, [this, Label] { AddError(Label + TEXT(" did not stop after release")); return true; }, 1.f));
@@ -274,8 +266,8 @@ bool FMazeMovementTest::RunTest(const FString& Parameters)
     CheckMove({EKeys::W}, FRotator(85.0, Start.Yaw, 0.0), Start.Vector(), true);
     CheckMove({EKeys::W, EKeys::D}, FRotator(0.0, Start.Yaw - 45.0, 0.0), Start.Vector(), true);
     ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([=] {
-        Character->SetActorLocation(Origin, false, nullptr, ETeleportType::TeleportPhysics);
-        Player->SetControlRotation(Start);
+        Context.Character->SetActorLocation(Origin, false, nullptr, ETeleportType::TeleportPhysics);
+        Context.Player->SetControlRotation(Start);
         return true;
     }));
     ADD_LATENT_AUTOMATION_COMMAND(FWaitForEngineFramesCommand(2));
@@ -312,12 +304,8 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMazeCollisionTest, "MazeExplorer.Player.Collis
 
 bool FMazeCollisionTest::RunTest(const FString& Parameters)
 {
-    UWorld* World = GEngine->GetCurrentPlayWorld();
-    APlayerController* Player = World ? World->GetFirstPlayerController() : nullptr;
-    AMazeCharacter* Character = Player ? Cast<AMazeCharacter>(Player->GetPawn()) : nullptr;
-    UGameViewportClient* Client = World ? World->GetGameViewport() : nullptr;
-    if (!TestNotNull(TEXT("Possessed maze character"), Character) ||
-        !TestNotNull(TEXT("Game viewport"), Client ? Client->Viewport : nullptr))
+    const MazeTests::FPlayerContext Context;
+    if (!Context.Validate(*this))
     {
         return false;
     }
@@ -336,7 +324,7 @@ bool FMazeCollisionTest::RunTest(const FString& Parameters)
         }
     }
     const FVector Origin(-3000.0, -3000.0, 0.0);
-    AMazeActor* Maze = World->SpawnActor<AMazeActor>(Origin, FRotator::ZeroRotator);
+    AMazeActor* Maze = Context.World->SpawnActor<AMazeActor>(Origin, FRotator::ZeroRotator);
     if (!TestNotNull(TEXT("Fixture maze"), Maze))
     {
         return false;
@@ -354,21 +342,21 @@ bool FMazeCollisionTest::RunTest(const FString& Parameters)
         return false;
     }
 
-    const FVector Start = Character->GetActorLocation();
-    const FRotator View = Player->GetControlRotation();
-    const double Radius = Character->GetCapsuleComponent()->GetScaledCapsuleRadius();
-    const double HalfHeight = Character->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
-    UCharacterMovementComponent* Movement = Character->GetCharacterMovement();
-    TestFalse(TEXT("Grounded character cannot jump"), Character->CanJump());
+    const FVector Start = Context.Character->GetActorLocation();
+    const FRotator View = Context.Player->GetControlRotation();
+    const double Radius = Context.Character->GetCapsuleComponent()->GetScaledCapsuleRadius();
+    const double HalfHeight = Context.Character->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+    UCharacterMovementComponent* Movement = Context.Character->GetCharacterMovement();
+    TestFalse(TEXT("Grounded character cannot jump"), Context.Character->CanJump());
 
     const TFunction<void(FIntPoint, double, FVector)> Place = [=](FIntPoint Cell, double Yaw, FVector RunUp)
     {
         ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([=] {
             Movement->StopMovementImmediately();
-            Character->SetActorLocation(Maze->CellToWorld(Cell) + RunUp + FVector(0.0, 0.0, Start.Z),
+            Context.Character->SetActorLocation(Maze->CellToWorld(Cell) + RunUp + FVector(0.0, 0.0, Start.Z),
                 false, nullptr, ETeleportType::TeleportPhysics);
-            Player->SetControlRotation(FRotator(0.0, Yaw, 0.0));
-            Character->Jump();
+            Context.Player->SetControlRotation(FRotator(0.0, Yaw, 0.0));
+            Context.Character->Jump();
             return true;
         }));
     };
@@ -376,15 +364,15 @@ bool FMazeCollisionTest::RunTest(const FString& Parameters)
         [=, this](FString Label, TArray<FKey> Keys, FVector2D Expected)
     {
         ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([=] {
-            SendMazeKeys(Client, Keys, IE_Pressed);
+            SendMazeKeys(Context.Client, Keys, IE_Pressed);
             return true;
         }));
         ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand(
             [=, this, Elapsed = 0.0, Samples = 0, Peak = 0.0]() mutable {
-                Elapsed += World->GetDeltaSeconds();
+                Elapsed += Context.World->GetDeltaSeconds();
                 ++Samples;
                 Peak = FMath::Max(Peak, Movement->Velocity.Size2D());
-                const FVector Local = Character->GetActorLocation() - Origin;
+                const FVector Local = Context.Character->GetActorLocation() - Origin;
                 if (!Movement->IsMovingOnGround() || Local.Z < HalfHeight || Local.Z > HalfHeight + 3.0 ||
                     !IsClearOfMazeWalls(Grid, Local, Radius))
                 {
@@ -396,11 +384,11 @@ bool FMazeCollisionTest::RunTest(const FString& Parameters)
                 }
                 AddInfo(FString::Printf(TEXT("%s: %d samples in %.3f s, peak %.1f cm/s, local %s"),
                     *Label, Samples, Elapsed, Peak, *Local.ToString()));
-                TestTrue(Label + TEXT(" held input"), !Character->GetLastMovementInputVector().IsNearlyZero());
+                TestTrue(Label + TEXT(" held input"), !Context.Character->GetLastMovementInputVector().IsNearlyZero());
                 TestTrue(Label + TEXT(" reached walk speed"), Peak >= Movement->MaxWalkSpeed - 0.1);
                 TestTrue(Label + TEXT(" stopped at wall"), FVector2D(Local).Equals(Expected, 1.0));
-                SendMazeKeys(Client, Keys, IE_Released);
-                Character->StopJumping();
+                SendMazeKeys(Context.Client, Keys, IE_Released);
+                Context.Character->StopJumping();
                 return true;
             }));
     };
@@ -437,25 +425,18 @@ bool FMazeCollisionTest::RunTest(const FString& Parameters)
     };
     const TFunction<void(const TCHAR*)> CaptureExit = [=, this](const TCHAR* Name)
     {
-        FString Directory;
-        if (!FParse::Param(FCommandLine::Get(), TEXT("MazeExitCapture")) ||
-            !FParse::Value(FCommandLine::Get(), TEXT("ReportExportPath="), Directory))
+        if (!FParse::Param(FCommandLine::Get(), TEXT("MazeExitCapture")))
         {
             return;
         }
-        const FString Filename = Directory / Name;
         ADD_LATENT_AUTOMATION_COMMAND(FWaitForShadersToFinishCompilingInGame());
-        ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Player] {
-            Player->SetControlRotation(FRotator(0.0, 100.0, 0.0));
+        ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Context] {
+            Context.Player->SetControlRotation(FRotator(0.0, 100.0, 0.0));
             return true;
         }));
-        ADD_LATENT_AUTOMATION_COMMAND(FDelayedFunctionLatentCommand([Filename] {
-            FScreenshotRequest::RequestScreenshot(Filename, false, false);
-        }, 0.6f));
-        ADD_LATENT_AUTOMATION_COMMAND(FUntilCommand([] { return !FScreenshotRequest::IsScreenshotRequested(); },
-            [this] { FScreenshotRequest::Reset(); AddError(TEXT("Exit capture timed out")); return true; }));
-        ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Player] {
-            Player->SetControlRotation(FRotator::ZeroRotator);
+        MazeTests::QueueScreenshot(*this, Name, 0.6f);
+        ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Context] {
+            Context.Player->SetControlRotation(FRotator::ZeroRotator);
             return true;
         }));
     };
@@ -470,8 +451,8 @@ bool FMazeCollisionTest::RunTest(const FString& Parameters)
     CheckExit(TEXT("Second arrival"), true);
     ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([=] {
         Movement->StopMovementImmediately();
-        Character->SetActorLocation(Start, false, nullptr, ETeleportType::TeleportPhysics);
-        Player->SetControlRotation(View);
+        Context.Character->SetActorLocation(Start, false, nullptr, ETeleportType::TeleportPhysics);
+        Context.Player->SetControlRotation(View);
         Maze->Destroy();
         return true;
     }));

@@ -50,14 +50,14 @@ bool FMazeToolbarTest::RunTest(const FString& Parameters)
     }
 
     SeedField->OnTextCommitted(FText::GetEmpty(), ETextCommit::OnUserMovedFocus);
-    TestFalse(TEXT("Leaving Default untouched preserves the Blueprint seed"), Options.bOverrideSeed);
+    TestFalse(TEXT("Leaving Default untouched preserves the Blueprint seed"), Options.HasSeedOverride());
     SeedField->OnTextCommitted(FText::FromString(TEXT("-42")), ETextCommit::OnUserMovedFocus);
-    TestTrue(TEXT("Editing on focus loss selects a fixed seed"), Options.bOverrideSeed && Options.Seed == -42);
+    TestTrue(TEXT("Editing on focus loss selects a fixed seed"), Options.HasSeedOverride() && Options.GetSeed() == -42);
     SeedField->OnTextCommitted(FText::GetEmpty(), ETextCommit::OnUserMovedFocus);
-    TestTrue(TEXT("Clearing a fixed seed selects random"), Options.bOverrideSeed && !Options.Seed);
-    Options = FMazeLaunchOptions{};
+    TestTrue(TEXT("Clearing a fixed seed selects random"), Options.HasSeedOverride() && !Options.GetSeed());
+    Options.Reset();
     SeedField->OnTextCommitted(FText::GetEmpty(), ETextCommit::OnEnter);
-    TestTrue(TEXT("Enter on an empty field explicitly selects random"), Options.bOverrideSeed && !Options.Seed);
+    TestTrue(TEXT("Enter on an empty field explicitly selects random"), Options.HasSeedOverride() && !Options.GetSeed());
 
     const FGeometry Geometry = FGeometry::MakeRoot(FVector2f(120.f, 20.f), FSlateLayoutTransform());
     const TFunction<void(float)> ClickBoth = [&](float X)
@@ -70,11 +70,11 @@ bool FMazeToolbarTest::RunTest(const FString& Parameters)
         }
     };
     ClickBoth(60.f);
-    TestTrue(TEXT("Center selects explicit zero from random"), Options.Seed && *Options.Seed == 0);
+    TestTrue(TEXT("Center selects explicit zero from random"), Options.GetSeed() == 0);
     ClickBoth(0.f);
-    TestTrue(TEXT("Minimum values"), Options.Size == 5 && Options.Seed && *Options.Seed == MIN_int32);
+    TestTrue(TEXT("Minimum values"), Options.GetSizeOverride() == 5 && Options.GetSeed() == MIN_int32);
     ClickBoth(120.f);
-    TestTrue(TEXT("Maximum values"), Options.Size == 101 && Options.Seed && *Options.Seed == MAX_int32);
+    TestTrue(TEXT("Maximum values"), Options.GetSizeOverride() == 101 && Options.GetSeed() == MAX_int32);
     return true;
 }
 

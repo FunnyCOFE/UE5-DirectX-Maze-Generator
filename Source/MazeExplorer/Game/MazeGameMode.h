@@ -15,13 +15,16 @@ struct MAZEEXPLORER_API FMazeLaunchOptions
     static constexpr int32 MinSeed = MIN_int32;
     static constexpr int32 MaxSeed = MAX_int32;
 
-    int32 Size = DefaultSize;
-    TOptional<int32> Seed;
-    bool bOverrideSize = false;
-    bool bOverrideSeed = false;
-    bool bPreview = false;
-    bool bInvalidSize = false;
-    bool bInvalidSeed = false;
+    void SetSize(int32 Value);
+    void SetSeed(TOptional<int32> Value);
+    void Reset() { *this = FMazeLaunchOptions{}; }
+
+    TOptional<int32> GetSizeOverride() const { return SizeOverride; }
+    TOptional<int32> GetSeed() const { return Seed; }
+    bool HasSeedOverride() const { return SeedMode != ESeedMode::Default; }
+    bool HasInvalidSize() const { return bInvalidSize; }
+    bool HasInvalidSeed() const { return SeedMode == ESeedMode::Invalid; }
+    bool WantsPreview() const { return bPreview; }
 
     static TOptional<int32> ParseInteger(const FString& Value);
     static FMazeLaunchOptions Parse(const TCHAR* CommandLine);
@@ -30,6 +33,22 @@ struct MAZEEXPLORER_API FMazeLaunchOptions
     // Shared by the Play toolbar and successive PIE worlds in this editor session.
     static FMazeLaunchOptions& EditorOptions();
 #endif
+
+private:
+    // An empty seed may mean inherit, explicitly random, or malformed input.
+    enum class ESeedMode { Default, Random, Fixed, Invalid };
+    ESeedMode SeedMode = ESeedMode::Default;
+    TOptional<int32> Seed;
+    TOptional<int32> SizeOverride;
+    bool bInvalidSize = false;
+    bool bPreview = false;
+};
+
+struct FMazeResolvedLaunch
+{
+    int32 Size;
+    TOptional<int32> Seed;
+    bool bPreview;
 };
 
 USTRUCT(BlueprintType)
@@ -52,7 +71,7 @@ struct FMazeGenerationSettings
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Generation", meta = (ClampMin="1"))
     double SpawnHeightCm = 100.0;
 
-    FMazeLaunchOptions Resolve(FMazeLaunchOptions Options) const;
+    FMazeResolvedLaunch Resolve(const FMazeLaunchOptions& Options) const;
 };
 
 UCLASS()

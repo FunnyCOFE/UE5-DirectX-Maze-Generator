@@ -26,6 +26,7 @@
 #include "Rendering/MazeActor.h"
 #include "Rendering/MazeMapHUD.h"
 #include "Tests/AutomationCommon.h"
+#include "Tests/MazeTestHelpers.h"
 #include "Tests/MazeWorldChecks.h"
 #include "UnrealClient.h"
 
@@ -36,40 +37,50 @@ bool FMazeLaunchOptionsTest::RunTest(const FString& Parameters)
 {
     const FMazeLaunchOptions Defaults = FMazeLaunchOptions::Parse(
         TEXT("-OtherMazeSize=9 -MazePreview=false -ExecCmds=\"echo -MazeSeed=42\""));
-    TestEqual(TEXT("Default size"), Defaults.Size, 31);
-    TestTrue(TEXT("Random, quiet defaults"), !Defaults.Seed && !Defaults.bPreview &&
-        !Defaults.bInvalidSeed && !Defaults.bInvalidSize);
+    TestFalse(TEXT("No default size override"), Defaults.GetSizeOverride().IsSet());
+    TestTrue(TEXT("Random, quiet defaults"), !Defaults.GetSeed() && !Defaults.WantsPreview() &&
+        !Defaults.HasInvalidSeed() && !Defaults.HasInvalidSize());
 
     FMazeGenerationSettings Settings;
     Settings.Size = 27;
     Settings.bRandomSeed = false;
     Settings.Seed = 42;
-    const FMazeLaunchOptions Configured = Settings.Resolve(Defaults);
+    const FMazeResolvedLaunch Configured = Settings.Resolve(Defaults);
     TestTrue(TEXT("Class defaults apply without overrides"), Configured.Size == 27 && Configured.Seed == 42);
-    const FMazeLaunchOptions Replay = Settings.Resolve(FMazeLaunchOptions::Parse(TEXT("-MazeSize=5 -MazeSeed=0")));
+    const FMazeResolvedLaunch Replay = Settings.Resolve(FMazeLaunchOptions::Parse(TEXT("-MazeSize=5 -MazeSeed=0")));
     TestTrue(TEXT("Explicit size and zero seed win"), Replay.Size == 5 && Replay.Seed == 0);
     FMazeLaunchOptions Cleared;
-    Cleared.bOverrideSeed = true;
+    Cleared.SetSeed({});
     TestTrue(TEXT("Clearing the PIE seed forces random"), !Settings.Resolve(Cleared).Seed);
 
+    FMazeLaunchOptions Edited = FMazeLaunchOptions::Parse(TEXT("-MazeSize=5 -MazeSize=bad -MazeSeed=0 -MazeSeed=bad"));
+    TestTrue(TEXT("Invalid size inherits, invalid seed forces random"), Edited.HasInvalidSize() &&
+        Edited.HasInvalidSeed() && Settings.Resolve(Edited).Size == 27 && !Settings.Resolve(Edited).Seed);
+    Edited.SetSize(999);
+    Edited.SetSeed(0);
+    TestTrue(TEXT("Toolbar edits clear errors and clamp size"), !Edited.HasInvalidSize() && !Edited.HasInvalidSeed()
+        && Settings.Resolve(Edited).Size == 101 && Settings.Resolve(Edited).Seed == 0);
+    Edited.Reset();
+    TestTrue(TEXT("Reset restores class defaults"), Settings.Resolve(Edited).Size == 27 && Settings.Resolve(Edited).Seed == 42);
+
     const FMazeLaunchOptions Small = FMazeLaunchOptions::Parse(TEXT("-MazeSize=5 -MazeSeed=-2147483648 -MazePreview"));
-    TestTrue(TEXT("Minimums with preview"), Small.Size == 5 && Small.Seed && *Small.Seed == MIN_int32 && Small.bPreview);
+    TestTrue(TEXT("Minimums with preview"), Small.GetSizeOverride() == 5 && Small.GetSeed() == MIN_int32 && Small.WantsPreview());
     const FMazeLaunchOptions Large = FMazeLaunchOptions::Parse(TEXT("-mazesize=101 -mazeseed=2147483647"));
-    TestTrue(TEXT("Maximums"), Large.Size == 101 && Large.Seed && *Large.Seed == MAX_int32);
+    TestTrue(TEXT("Maximums"), Large.GetSizeOverride() == 101 && Large.GetSeed() == MAX_int32);
     const FMazeLaunchOptions Even = FMazeLaunchOptions::Parse(TEXT("-MazeSize=9 -MazeSize=6 -MazeSeed=0"));
-    TestTrue(TEXT("Last size and explicit zero"), Even.Size == 6 && Even.Seed && *Even.Seed == 0);
+    TestTrue(TEXT("Last size and explicit zero"), Even.GetSizeOverride() == 6 && Even.GetSeed() == 0);
 
     for (const TCHAR* Arg : {TEXT("-MazeSize"), TEXT("-MazeSize="), TEXT("-MazeSize=-5"), TEXT("-MazeSize=4"),
         TEXT("-MazeSize=102"), TEXT("-MazeSize=4294967301"), TEXT("-MazeSize=9x9"), TEXT("-MazeSize=7.5")})
     {
         const FMazeLaunchOptions Options = FMazeLaunchOptions::Parse(*(FString(Arg) + TEXT(" -MazeSeed=-7")));
-        TestTrue(Arg, Options.bInvalidSize && Options.Size == 31 && Options.Seed && *Options.Seed == -7);
+        TestTrue(Arg, Options.HasInvalidSize() && !Options.GetSizeOverride() && Options.GetSeed() == -7);
     }
     for (const TCHAR* Arg : {TEXT("-MazeSeed"), TEXT("-MazeSeed="), TEXT("-MazeSeed=+"), TEXT("-MazeSeed=0x1"),
         TEXT("-MazeSeed=-2147483649"), TEXT("-MazeSeed=2147483648"), TEXT("-MazeSeed=9999999999999999999999")})
     {
         const FMazeLaunchOptions Options = FMazeLaunchOptions::Parse(*(FString(Arg) + TEXT(" -MazeSize=9")));
-        TestTrue(Arg, Options.bInvalidSeed && !Options.Seed && Options.Size == 9);
+        TestTrue(Arg, Options.HasInvalidSeed() && !Options.GetSeed() && Options.GetSizeOverride() == 9);
     }
     return true;
 }
@@ -271,14 +282,15 @@ bool FMazeLaunchTest::RunTest(const FString& Parameters)
             return true;
         }));
     }
-    FString Directory;
 #if CSV_PROFILER
+    FString Directory;
     if (FParse::Param(FCommandLine::Get(), TEXT("MazeProfile")))
     {
         // Seed zero has east-facing corridors at (1,1) and (13,15) on both grids.
         const FMazeLaunchOptions Options = FMazeLaunchOptions::Parse(FCommandLine::Get());
-        if (HasAnyErrors() || !FApp::CanEverRender() || !Options.Seed || *Options.Seed != 0 ||
-            (Options.Size != Options.DefaultSize && Options.Size != Options.MaxSize) ||
+        const int32 Size = Options.GetSizeOverride().Get(Options.DefaultSize);
+        if (HasAnyErrors() || !FApp::CanEverRender() || Options.GetSeed() != 0 ||
+            (Size != Options.DefaultSize && Size != Options.MaxSize) ||
             !FParse::Value(FCommandLine::Get(), TEXT("ReportExportPath="), Directory))
         {
             AddError(TEXT("MazeProfile requires a rendered launch, MazeSeed=0, size 31 or 101 and ReportExportPath"));
@@ -317,8 +329,7 @@ bool FMazeLaunchTest::RunTest(const FString& Parameters)
         }));
     }
 #endif
-    if (FParse::Param(FCommandLine::Get(), TEXT("MazeStartCapture")) &&
-        FParse::Value(FCommandLine::Get(), TEXT("ReportExportPath="), Directory))
+    if (FParse::Param(FCommandLine::Get(), TEXT("MazeStartCapture")))
     {
         ADD_LATENT_AUTOMATION_COMMAND(FWaitForShadersToFinishCompilingInGame());
         APlayerController* Player = World ? World->GetFirstPlayerController() : nullptr;
@@ -327,23 +338,12 @@ bool FMazeLaunchTest::RunTest(const FString& Parameters)
             return false;
         }
         const FRotator Facing = Player->GetControlRotation();
-        const TFunction<void(FString)> Capture = [this](FString Filename) {
-            ADD_LATENT_AUTOMATION_COMMAND(FDelayedFunctionLatentCommand([Filename] {
-                FScreenshotRequest::RequestScreenshot(Filename, false, false);
-            }, 1.f));
-            ADD_LATENT_AUTOMATION_COMMAND(FUntilCommand([] { return !FScreenshotRequest::IsScreenshotRequested(); },
-                [this] { FScreenshotRequest::Reset(); AddError(TEXT("Start capture timed out")); return true; }));
-            ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, Filename] {
-                TestTrue(TEXT("Saved start view"), IFileManager::Get().FileSize(*Filename) > 0);
-                return true;
-            }));
-        };
-        Capture(Directory / TEXT("Start.png"));
+        MazeTests::QueueScreenshot(*this, TEXT("Start.png"), 1.f);
         ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Player, Facing] {
             Player->SetControlRotation(Facing + FRotator(0.0, 180.0, 0.0));
             return true;
         }));
-        Capture(Directory / TEXT("StartMarker.png"));
+        MazeTests::QueueScreenshot(*this, TEXT("StartMarker.png"), 1.f);
         ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Player, Facing] {
             Player->SetControlRotation(Facing);
             return true;

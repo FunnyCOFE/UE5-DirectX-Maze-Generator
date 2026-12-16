@@ -32,16 +32,6 @@ void AMazeMapHUD::BeginPlay()
     }
 }
 
-void AMazeMapHUD::EndPlay(const EEndPlayReason::Type Reason)
-{
-    // Release our reference to the engine device before RHI shutdown.
-    if (Pending.IsValid())
-    {
-        Pending.Wait();
-    }
-    Super::EndPlay(Reason);
-}
-
 #if PLATFORM_WINDOWS
 static MazeMapD3D12::Color ToMapColor(FColor Color)
 {
@@ -91,6 +81,8 @@ void AMazeMapHUD::ToggleMap()
     const MazeMapD3D12::Palette Colors{ToMapColor(MapSettings.BackgroundColor), ToMapColor(MapSettings.PassageColor),
         ToMapColor(MapSettings.StartColor), ToMapColor(MapSettings.ExitColor), ToMapColor(MapSettings.DiamondColor),
         MapSettings.DiamondRadius};
+    // The worker owns its COM device reference and all inputs. Ending play can
+    // discard the future without ever waiting on the game thread.
     Pending = Async(EAsyncExecution::ThreadPool, [Device, Size = Side, Colors, Cells = MoveTemp(Cells)]
     {
         std::vector<uint8> Pixels;
@@ -112,6 +104,9 @@ void AMazeMapHUD::ToggleMap()
 void AMazeMapHUD::DrawHUD()
 {
     Super::DrawHUD();
+#if PLATFORM_WINDOWS
+    MazeMapD3D12::CollectFinishedCopies();
+#endif
     if (Pending.IsValid() && Pending.IsReady())
     {
         const std::vector<uint8> Pixels = Pending.Consume();

@@ -19,15 +19,13 @@
 #include "Components/BoxComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "Generation/MazeGenerator.h"
-#include "HAL/FileManager.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
-#include "Misc/Paths.h"
 #include "Misc/ScopeExit.h"
 #include "Tests/AutomationCommon.h"
+#include "Tests/MazeTestHelpers.h"
 #include "Tests/MazeWorldChecks.h"
-#include "UnrealClient.h"
 
 // Frame the maze with a one-cell margin, +X right and +Y down. On success the
 // latent command owns cleanup so the actor survives until the screenshot is saved.
@@ -53,12 +51,6 @@ static bool QueueOverhead(FAutomationTestBase& Test, AMazeActor* Maze, UInstance
     Camera->GetCameraComponent()->SetProjectionMode(ECameraProjectionMode::Orthographic);
     Camera->GetCameraComponent()->SetOrthoWidth(Width);
     Camera->GetCameraComponent()->SetAspectRatio(Aspect);
-    FString Directory;
-    if (!FParse::Value(FCommandLine::Get(), TEXT("ReportExportPath="), Directory))
-    {
-        Directory = FPaths::AutomationDir();
-    }
-    const FString Filename = Directory / Name;
     const TWeakObjectPtr<AActor> Previous = Player->GetViewTarget();
     const TWeakObjectPtr<APlayerController> Viewer = Player;
     const TWeakObjectPtr<ACameraActor> View = Camera;
@@ -77,17 +69,8 @@ static bool QueueOverhead(FAutomationTestBase& Test, AMazeActor* Maze, UInstance
     }
     Player->SetViewTarget(Camera);
     ADD_LATENT_AUTOMATION_COMMAND(FWaitForShadersToFinishCompilingInGame());
-    ADD_LATENT_AUTOMATION_COMMAND(FDelayedFunctionLatentCommand([Filename] {
-        FScreenshotRequest::RequestScreenshot(Filename, false, false);
-    }, 1.f));
-    ADD_LATENT_AUTOMATION_COMMAND(FUntilCommand([] { return !FScreenshotRequest::IsScreenshotRequested(); },
-        [&Test] {
-            FScreenshotRequest::Reset();
-            Test.AddError(TEXT("Timed out waiting for the overhead screenshot"));
-            return true;
-        }));
+    MazeTests::QueueScreenshot(Test, Name, 1.f);
     ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([=, &Test] {
-        Test.TestTrue(TEXT("Saved overhead view"), IFileManager::Get().FileSize(*Filename) > 0);
         Test.TestTrue(TEXT("Wall count unchanged after capture"),
             Component.IsValid() && Component->GetInstanceCount() == WallCount);
         if (Viewer.IsValid()) { Viewer->SetViewTarget(Previous.Get()); }
@@ -448,11 +431,6 @@ bool FMazeInteriorTest::RunTest(const FString& Parameters)
     const FVector Start = Character->GetActorLocation();
     const FRotator View = Player->GetControlRotation();
     const bool bCapture = FParse::Param(FCommandLine::Get(), TEXT("MazeArtCapture"));
-    FString Directory;
-    if (!FParse::Value(FCommandLine::Get(), TEXT("ReportExportPath="), Directory))
-    {
-        Directory = FPaths::AutomationDir();
-    }
     if (bCapture)
     {
         ADD_LATENT_AUTOMATION_COMMAND(FWaitForShadersToFinishCompilingInGame());
@@ -462,7 +440,6 @@ bool FMazeInteriorTest::RunTest(const FString& Parameters)
     {
         const FVector Location = Maze->CellToWorld({1, 5}) + FVector(X, 0.0, Start.Z);
         const FRotator Facing(Pitch, Yaw, 0.0);
-        const FString Filename = Directory / (FString(Name) + TEXT(".png"));
         ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([=] {
             Character->SetActorLocation(Location, false, nullptr, ETeleportType::TeleportPhysics);
             Player->SetControlRotation(Facing);
@@ -480,15 +457,7 @@ bool FMazeInteriorTest::RunTest(const FString& Parameters)
         }));
         if (bCapture)
         {
-            ADD_LATENT_AUTOMATION_COMMAND(FDelayedFunctionLatentCommand([Filename] {
-                FScreenshotRequest::RequestScreenshot(Filename, false, false);
-            }, 0.6f));
-            ADD_LATENT_AUTOMATION_COMMAND(FUntilCommand([] { return !FScreenshotRequest::IsScreenshotRequested(); },
-                [this] { FScreenshotRequest::Reset(); AddError(TEXT("Interior capture timed out")); return true; }));
-            ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, Filename] {
-                TestTrue(Filename, IFileManager::Get().FileSize(*Filename) > 0);
-                return true;
-            }));
+            MazeTests::QueueScreenshot(*this, FString(Name) + TEXT(".png"), 0.6f);
         }
     };
     Inspect(TEXT("Straight"), 0.0, 0.0, 0.0);

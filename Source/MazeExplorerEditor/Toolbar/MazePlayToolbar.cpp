@@ -15,12 +15,6 @@
 static void AddMazeControls(FToolMenuSection& Section)
 {
     FMazeLaunchOptions& Options = FMazeLaunchOptions::EditorOptions();
-    const TFunction<void(int32)> SetSize = [&Options](int32 Size)
-    {
-        Options.Size = FMath::Clamp(Size, FMazeLaunchOptions::MinSize, FMazeLaunchOptions::MaxSize);
-        Options.bOverrideSize = true;
-        Options.bInvalidSize = false;
-    };
     const TSharedRef<SWidget> Controls =
         SNew(SHorizontalBox)
         + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(8.f, 0.f, 5.f, 0.f)
@@ -36,8 +30,8 @@ static void AddMazeControls(FToolMenuSection& Section)
                 .MinValue(FMazeLaunchOptions::MinSize)
                 .MaxValue(FMazeLaunchOptions::MaxSize)
                 .StepSize(1.f)
-                .Value_Lambda([&Options] { return static_cast<float>(Options.Size); })
-                .OnValueChanged_Lambda([SetSize](float Value) { SetSize(FMath::RoundToInt(Value)); })
+                .Value_Lambda([&Options] { return static_cast<float>(Options.GetSizeOverride().Get(FMazeLaunchOptions::DefaultSize)); })
+                .OnValueChanged_Lambda([&Options](float Value) { Options.SetSize(FMath::RoundToInt(Value)); })
             ]
         ]
         + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(4.f, 0.f)
@@ -48,9 +42,9 @@ static void AddMazeControls(FToolMenuSection& Section)
             .MinValue(FMazeLaunchOptions::MinSize)
             .MaxValue(FMazeLaunchOptions::MaxSize)
             .Value_Lambda([&Options] {
-                return Options.bOverrideSize ? TOptional<int32>(Options.Size) : TOptional<int32>();
+                return Options.GetSizeOverride();
             })
-            .OnValueCommitted_Lambda([SetSize](int32 Size, ETextCommit::Type) { SetSize(Size); })
+            .OnValueCommitted_Lambda([&Options](int32 Size, ETextCommit::Type) { Options.SetSize(Size); })
         ]
         + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(10.f, 0.f, 5.f, 0.f)
         [
@@ -65,24 +59,20 @@ static void AddMazeControls(FToolMenuSection& Section)
                 .MinValue(static_cast<float>(FMazeLaunchOptions::MinSeed))
                 .MaxValue(static_cast<float>(FMazeLaunchOptions::MaxSeed))
                 .StepSize((static_cast<float>(FMazeLaunchOptions::MaxSeed) - FMazeLaunchOptions::MinSeed) / 100.f)
-                .Value_Lambda([&Options] { return static_cast<float>(Options.Seed.Get(0)); })
+                .Value_Lambda([&Options] { return static_cast<float>(Options.GetSeed().Get(0)); })
                 .OnMouseCaptureBegin_Lambda([&Options]
                 {
                     // A click on the resting thumb selects zero even if the thumb doesn't move.
-                    if (!Options.Seed)
+                    if (!Options.GetSeed())
                     {
-                        Options.Seed = 0;
-                        Options.bOverrideSeed = true;
-                        Options.bInvalidSeed = false;
+                        Options.SetSeed(0);
                     }
                 })
                 .OnValueChanged_Lambda([&Options](float Value)
                 {
                     // The upper endpoint rounds up to 2^31 in Slate's float slider.
-                    Options.Seed = static_cast<int32>(FMath::Clamp<int64>(FMath::RoundToInt64(Value),
-                        FMazeLaunchOptions::MinSeed, FMazeLaunchOptions::MaxSeed));
-                    Options.bOverrideSeed = true;
-                    Options.bInvalidSeed = false;
+                    Options.SetSeed(static_cast<int32>(FMath::Clamp<int64>(FMath::RoundToInt64(Value),
+                        FMazeLaunchOptions::MinSeed, FMazeLaunchOptions::MaxSeed)));
                 })
             ]
         ]
@@ -93,13 +83,14 @@ static void AddMazeControls(FToolMenuSection& Section)
                 SNew(SEditableTextBox)
                 .ToolTipText(LOCTEXT("SeedTip", "Replay a layout with the same size and seed. Clear for a new seed on each Play In Editor session."))
                 .HintText_Lambda([&Options] {
-                    return Options.bOverrideSeed ? LOCTEXT("Random", "Random") : LOCTEXT("ClassSeed", "Default");
+                    return Options.HasSeedOverride() ? LOCTEXT("Random", "Random") : LOCTEXT("ClassSeed", "Default");
                 })
                 .SelectAllTextWhenFocused(true)
                 .RevertTextOnEscape(true)
                 .Text_Lambda([&Options]
                 {
-                    return Options.Seed ? FText::FromString(FString::FromInt(*Options.Seed)) : FText::GetEmpty();
+                    const TOptional<int32> Seed = Options.GetSeed();
+                    return Seed ? FText::FromString(FString::FromInt(*Seed)) : FText::GetEmpty();
                 })
                 .OnVerifyTextChanged_Lambda([](const FText& Text, FText& Error)
                 {
@@ -113,13 +104,11 @@ static void AddMazeControls(FToolMenuSection& Section)
                 .OnTextCommitted_Lambda([&Options](const FText& Text, ETextCommit::Type Commit)
                 {
                     // Slate commits on focus loss even when the empty Default field was untouched.
-                    if (Text.IsEmpty() && !Options.Seed && Commit != ETextCommit::OnEnter)
+                    if (Text.IsEmpty() && !Options.GetSeed() && Commit != ETextCommit::OnEnter)
                     {
                         return;
                     }
-                    Options.Seed = FMazeLaunchOptions::ParseInteger(Text.ToString());
-                    Options.bOverrideSeed = true;
-                    Options.bInvalidSeed = false;
+                    Options.SetSeed(FMazeLaunchOptions::ParseInteger(Text.ToString()));
                 })
             ]
         ]
@@ -129,7 +118,7 @@ static void AddMazeControls(FToolMenuSection& Section)
             .Text(LOCTEXT("ResetMaze", "Use class defaults"))
             .OnClicked_Lambda([&Options]
             {
-                Options = FMazeLaunchOptions{};
+                Options.Reset();
                 return FReply::Handled();
             })
         ];

@@ -9,6 +9,7 @@
 #include "Engine/StaticMesh.h"
 #include "GameFramework/Pawn.h"
 #include "Generation/MazeGenerator.h"
+#include "HAL/PlatformTime.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "UObject/ConstructorHelpers.h"
 
@@ -139,7 +140,17 @@ bool AMazeActor::BuildMaze(const FMazeGrid& Grid, TOptional<FIntPoint> Exit)
         FLinearColor(Geometry.CellSizeCm, Geometry.WallHeightCm, Lighting.FixtureWidthCm));
     Surface->SetVectorParameterValue(TEXT("MazeFixture"), FLinearColor(Lighting.FixtureDepthCm, 0.f, 0.f));
     Surface->SetVectorParameterValue(TEXT("MazeLampColor"), Lighting.Color);
+    // Populate the empty batch before creating its bodies. Otherwise the registered
+    // component inserts one body at a time inside AddInstances.
+    if (Walls->IsPhysicsStateCreated())
+    {
+        Walls->DestroyPhysicsState();
+    }
+    const double InstancesStart = FPlatformTime::Seconds();
     Walls->AddInstances(Instances, /*bShouldReturnIndices=*/false);
+    const double CollisionStart = FPlatformTime::Seconds();
+    Walls->CreatePhysicsState(/*bAllowDeferral=*/false);
+    const double CollisionEnd = FPlatformTime::Seconds();
 
     // Both slabs span the perimeter. Their inner faces meet the wall bases and tops.
     const double ThicknessCm = Geometry.SlabThicknessCm;
@@ -154,7 +165,13 @@ bool AMazeActor::BuildMaze(const FMazeGrid& Grid, TOptional<FIntPoint> Exit)
     }
     Fixtures->SetStaticMesh(Walls->GetStaticMesh());
     Fixtures->SetMaterial(0, Surface);
+    const double LightsStart = FPlatformTime::Seconds();
     PlaceLights(Grid);
+    const double LightsEnd = FPlatformTime::Seconds();
+    UE_LOG(LogMazeActor, Display,
+        TEXT("Maze construction CPU: walls=%d lamps=%d wallInstances=%.4f ms wallCollision=%.4f ms ceilingLighting=%.4f ms"),
+        Instances.Num(), Fixtures->GetInstanceCount(), (CollisionStart - InstancesStart) * 1000.0,
+        (CollisionEnd - CollisionStart) * 1000.0, (LightsEnd - LightsStart) * 1000.0);
     if (Exit)
     {
         PlaceExit(*Exit, ExitDirection);

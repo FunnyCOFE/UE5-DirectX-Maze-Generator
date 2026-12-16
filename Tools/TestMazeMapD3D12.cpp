@@ -20,6 +20,16 @@ int main()
         return 1;
     }
 
+    ComPtr<ID3D12Fence> Fence;
+    if (FAILED(Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&Fence))) ||
+        WaitForCopy(*Fence.Get(), 5) != HRESULT_FROM_WIN32(ERROR_TIMEOUT) ||
+        FAILED(Fence->Signal(1)) || WaitForCopy(*Fence.Get(), 0) != S_OK)
+    {
+        std::puts("Fence timeout or recovery failed.");
+        return 1;
+    }
+    std::puts("D3D12 WARP fence timeout and recovery passed.");
+
     const Palette Colors{{0.035f, 0.075f, 0.12f, 1.f}, {0.35f, 0.72f, 0.76f, 1.f},
         {1.f, 0.65f, 0.16f, 1.f}, {0.04f, 0.37f, 1.f, 1.f}, {0.90f, 1.f, 1.f, 1.f}, 0.46f};
     for (unsigned Side : {5u, 31u, 101u})

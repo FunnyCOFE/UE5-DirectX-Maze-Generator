@@ -25,6 +25,18 @@ TOptional<int32> FMazeLaunchOptions::ParseInteger(const FString& Value)
     return static_cast<int32>(Number);
 }
 
+void FMazeLaunchOptions::SetSize(int32 Value)
+{
+    SizeOverride = FMath::Clamp(Value, MinSize, MaxSize);
+    bInvalidSize = false;
+}
+
+void FMazeLaunchOptions::SetSeed(TOptional<int32> Value)
+{
+    Seed = Value;
+    SeedMode = Value ? ESeedMode::Fixed : ESeedMode::Random;
+}
+
 FMazeLaunchOptions FMazeLaunchOptions::Parse(const TCHAR* CommandLine)
 {
     FMazeLaunchOptions Result;
@@ -43,32 +55,32 @@ FMazeLaunchOptions FMazeLaunchOptions::Parse(const TCHAR* CommandLine)
         if (Key.Equals(TEXT("-MazeSize"), ESearchCase::IgnoreCase))
         {
             const TOptional<int32> Size = ParseInteger(Value);
-            Result.bOverrideSize = true;
-            Result.bInvalidSize = !Size || *Size < MinSize || *Size > MaxSize;
-            Result.Size = Result.bInvalidSize ? DefaultSize : *Size;
+            if (!Size || *Size < MinSize || *Size > MaxSize)
+            {
+                Result.SizeOverride.Reset();
+                Result.bInvalidSize = true;
+                continue;
+            }
+            Result.SetSize(*Size);
         }
         else if (Key.Equals(TEXT("-MazeSeed"), ESearchCase::IgnoreCase))
         {
-            Result.Seed = ParseInteger(Value);
-            Result.bOverrideSeed = true;
-            Result.bInvalidSeed = !Result.Seed;
+            Result.SetSeed(ParseInteger(Value));
+            if (!Result.Seed)
+            {
+                Result.SeedMode = ESeedMode::Invalid;
+            }
         }
     }
     return Result;
 }
 
-FMazeLaunchOptions FMazeGenerationSettings::Resolve(FMazeLaunchOptions Options) const
+FMazeResolvedLaunch FMazeGenerationSettings::Resolve(const FMazeLaunchOptions& Options) const
 {
-    if (!Options.bOverrideSize || Options.bInvalidSize)
-    {
-        Options.Size = FMath::Clamp(Size, FMazeLaunchOptions::MinSize, FMazeLaunchOptions::MaxSize);
-    }
-    if (!Options.bOverrideSeed && !bRandomSeed)
-    {
-        Options.Seed = Seed;
-    }
-    Options.bPreview |= bPreview;
-    return Options;
+    const int32 ClassSize = FMath::Clamp(Size, FMazeLaunchOptions::MinSize, FMazeLaunchOptions::MaxSize);
+    const TOptional<int32> ClassSeed = bRandomSeed ? TOptional<int32>() : TOptional<int32>(Seed);
+    return {Options.GetSizeOverride().Get(ClassSize),
+        Options.HasSeedOverride() ? Options.GetSeed() : ClassSeed, bPreview || Options.WantsPreview()};
 }
 
 #if WITH_EDITOR
@@ -124,13 +136,14 @@ void AMazeGameMode::InitGame(const FString& MapName, const FString& Options, FSt
 
     // InitGame runs once per world, before login and the first start lookup.
     UWorld* World = GetWorld();
-    const FMazeLaunchOptions Launch = Generation.Resolve(FMazeLaunchOptions::ForWorld(*World));
-    if (Launch.bInvalidSize)
+    const FMazeLaunchOptions Overrides = FMazeLaunchOptions::ForWorld(*World);
+    const FMazeResolvedLaunch Launch = Generation.Resolve(Overrides);
+    if (Overrides.HasInvalidSize())
     {
         UE_LOG(LogMazeGame, Warning, TEXT("Invalid -MazeSize (expected %d..%d), using %d"),
-            Launch.MinSize, Launch.MaxSize, Launch.Size);
+            FMazeLaunchOptions::MinSize, FMazeLaunchOptions::MaxSize, Launch.Size);
     }
-    if (Launch.bInvalidSeed)
+    if (Overrides.HasInvalidSeed())
     {
         UE_LOG(LogMazeGame, Warning, TEXT("Invalid -MazeSeed (expected signed int32), using a random seed"));
     }

@@ -39,7 +39,9 @@ Press **M** or launch with `-d3d12 -MazeDX12Map` to reveal the layout. The white
 
 The [native renderer](Source/MazeExplorer/Rendering/MazeMapD3D12.cpp) uses standard C++ and the Windows SDK. It compiles HLSL vertex and pixel shaders, builds a graphics pipeline and draws one quad per open cell in a single `DrawInstanced` call. The [Unreal HUD](Source/MazeExplorer/Rendering/MazeMapHUD.cpp) supplies the device and cells, displays the resulting texture and draws the moving arrow. The static layout costs one GPU readback and texture upload per maze, on first use. The worker waits on its own fence and never writes to the engine's frame buffers.
 
-To check the renderer independently, run the [WARP test](Tools/TestMazeMapD3D12.cpp) from an x64 Visual Studio Developer Command Prompt at the project root. It uses Microsoft's software D3D12 adapter to check every cell centre on three test grids without loading Unreal.
+Ending play does not wait for the minimap. The worker holds its own device reference and gives the copy fence two seconds to complete. On timeout, the map stays hidden. The renderer keeps outstanding resources alive until the fence completes or the device is removed. Press M again after recovery to retry.
+
+To check the renderer independently, run the [WARP test](Tools/TestMazeMapD3D12.cpp) from an x64 Visual Studio Developer Command Prompt at the project root. It uses Microsoft's software D3D12 adapter to check fence timeout and recovery and every cell centre on three test grids without loading Unreal.
 
 ```bat
 if not exist Saved mkdir Saved
@@ -95,6 +97,18 @@ The [C++ tests](Source/MazeExplorer/Tests) check grid bounds, determinism, conne
 ```
 
 The optional debug switches accept a square side of 5–101 cells (default 31) and a signed 32-bit seed. Preview writes ASCII rows to the game log under `Builds\Win64\MazeExplorer\Saved\Logs`. Use the same build, size and seed to reproduce a layout. See [launch options and sample grid](docs/maze-launch.md).
+
+## Measure maze construction
+
+Use the same Development build, rendering mode, size and seed for each run. Find the first `Maze construction CPU` line in the log for the startup maze. Later lines may belong to test fixtures. The times are game-thread milliseconds.
+
+| Log field | Work measured |
+|---|---|
+| `wallInstances` | Adding the precomputed wall transforms to the instance batch |
+| `wallCollision` | Creating physics bodies for the populated wall batch |
+| `ceilingLighting` | Selecting lamp positions, creating and registering spotlights, and adding fixtures |
+
+The separate `Maze CPU time` line reports grid generation and total actor construction. The total includes other work such as materials, floor and ceiling slabs, and endpoint markers. GPU frame time is outside these measurements.
 
 ## How it works
 
