@@ -25,6 +25,8 @@
 
 #if WITH_EDITOR
 #include "Tests/AutomationEditorCommon.h"
+#include "ToolMenus.h"
+#include "Widgets/Input/SSlider.h"
 #endif
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMazeLaunchOptionsTest, "MazeExplorer.Boot.Options",
@@ -103,7 +105,7 @@ static void CheckMazeWorld(FAutomationTestBase& Test, UWorld* World)
     {
         return;
     }
-    const int32 Size = FMazeLaunchOptions::Parse(FCommandLine::Get()).Size;
+    const int32 Size = FMazeLaunchOptions::ForWorld(*World).Size;
     const int32 Rooms = FMath::Square((Size - 1) / 2);
     Test.TestEqual(TEXT("Grid minus rooms and connecting passages"), Walls->GetInstanceCount(),
         Size * Size - (2 * Rooms - 1));
@@ -273,6 +275,56 @@ bool FMazeLaunchTest::RunTest(const FString& Parameters)
 }
 
 #if WITH_EDITOR
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMazeToolbarTest, "MazeExplorer.Editor.PlayToolbar",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FMazeToolbarTest::RunTest(const FString& Parameters)
+{
+    FMazeLaunchOptions& Options = FMazeLaunchOptions::EditorOptions();
+    TGuardValue<FMazeLaunchOptions> RestoreOptions(Options, FMazeLaunchOptions{});
+    UToolMenu* Toolbar = UToolMenus::Get()->GenerateMenu("LevelEditor.LevelEditorToolBar.PlayToolBar", {});
+    const FToolMenuSection* Play = Toolbar->FindSection("Play");
+    const FToolMenuEntry* Entry = Play ? Play->FindEntry("MazeParameters") : nullptr;
+    if (!TestNotNull(TEXT("Maze controls on the Play toolbar"), Entry))
+    {
+        return false;
+    }
+
+    const TSharedRef<SWidget> Controls = Entry->MakeCustomWidget.Execute({}, {});
+    TArray<SWidget*> Sliders;
+    TFunction<void(SWidget&)> FindSliders = [&](SWidget& Widget)
+    {
+        if (Widget.GetType() == "SSlider")
+        {
+            Sliders.Add(&Widget);
+        }
+        Widget.GetChildren()->ForEachWidget(FindSliders);
+    };
+    FindSliders(Controls.Get());
+    if (!TestEqual(TEXT("Size and seed sliders"), Sliders.Num(), 2))
+    {
+        return false;
+    }
+
+    const FGeometry Geometry = FGeometry::MakeRoot(FVector2f(120, 20), FSlateLayoutTransform());
+    auto ClickBoth = [&](float X)
+    {
+        Controls->SlatePrepass(1.0f);
+        const FVector2f Point(X, 10);
+        for (SWidget* Slider : Sliders)
+        {
+            Slider->OnMouseButtonDown(Geometry, FPointerEvent(0, Point, Point, {}, EKeys::LeftMouseButton, 0, {}));
+        }
+    };
+    ClickBoth(60);
+    TestTrue(TEXT("Center selects explicit zero from random"), Options.Seed && *Options.Seed == 0);
+    ClickBoth(0);
+    TestTrue(TEXT("Minimum values"), Options.Size == 5 && Options.Seed && *Options.Seed == MIN_int32);
+    ClickBoth(120);
+    TestTrue(TEXT("Maximum values"), Options.Size == 101 && Options.Seed && *Options.Seed == MAX_int32);
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMazePIETest, "MazeExplorer.Boot.PIE",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 

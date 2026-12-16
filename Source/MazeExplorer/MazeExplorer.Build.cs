@@ -20,7 +20,7 @@ public class MazeExplorer : ModuleRules
         });
         if (Target.bBuildEditor)
         {
-            PrivateDependencyModuleNames.Add("UnrealEd"); // PIE automation
+            PrivateDependencyModuleNames.AddRange(new[] { "UnrealEd", "Slate", "SlateCore", "ToolMenus" });
         }
     }
 }

@@ -13,7 +13,7 @@
 DEFINE_LOG_CATEGORY_STATIC(LogMazeGame, Log, All);
 
 // Check the entire decimal token before narrowing. Zero is a valid replay seed.
-static TOptional<int32> ParseMazeInteger(const FString& Value)
+TOptional<int32> FMazeLaunchOptions::ParseInteger(const FString& Value)
 {
     TCHAR* End = nullptr;
     const int64 Number = FCString::Strtoi64(*Value, &End, 10);
@@ -41,17 +41,36 @@ FMazeLaunchOptions FMazeLaunchOptions::Parse(const TCHAR* CommandLine)
         }
         if (Key.Equals(TEXT("-MazeSize"), ESearchCase::IgnoreCase))
         {
-            const TOptional<int32> Size = ParseMazeInteger(Value);
+            const TOptional<int32> Size = ParseInteger(Value);
             Result.bInvalidSize = !Size || *Size < MinSize || *Size > MaxSize;
             Result.Size = Result.bInvalidSize ? DefaultSize : *Size;
         }
         else if (Key.Equals(TEXT("-MazeSeed"), ESearchCase::IgnoreCase))
         {
-            Result.Seed = ParseMazeInteger(Value);
+            Result.Seed = ParseInteger(Value);
             Result.bInvalidSeed = !Result.Seed;
         }
     }
     return Result;
+}
+
+#if WITH_EDITOR
+FMazeLaunchOptions& FMazeLaunchOptions::EditorOptions()
+{
+    static FMazeLaunchOptions Options = Parse(FCommandLine::Get());
+    return Options;
+}
+#endif
+
+FMazeLaunchOptions FMazeLaunchOptions::ForWorld(const UWorld& World)
+{
+#if WITH_EDITOR
+    if (World.WorldType == EWorldType::PIE)
+    {
+        return EditorOptions();
+    }
+#endif
+    return Parse(FCommandLine::Get());
 }
 
 static void LogMazePreview(const FMazeLayout& Layout)
@@ -86,7 +105,7 @@ void AMazeGameMode::InitGame(const FString& MapName, const FString& Options, FSt
 
     // InitGame runs once per world, before login and the first start lookup.
     UWorld* World = GetWorld();
-    const FMazeLaunchOptions Launch = FMazeLaunchOptions::Parse(FCommandLine::Get());
+    const FMazeLaunchOptions Launch = FMazeLaunchOptions::ForWorld(*World);
     if (Launch.bInvalidSize)
     {
         UE_LOG(LogMazeGame, Warning, TEXT("Invalid -MazeSize (expected %d..%d), using %d"),

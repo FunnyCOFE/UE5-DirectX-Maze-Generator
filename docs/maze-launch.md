@@ -1,5 +1,13 @@
 # Replaying a maze
 
+## Play In Editor
+
+Use the **Maze Size** and **Seed** sliders beside Play in the Level Editor, or type exact numbers in the adjacent fields. Size defaults to 31 and ranges from 5 to 101 cells. Seed accepts any signed 32-bit integer, including zero. Clear the seed field to return to **Random**.
+
+The controls start with the editor's command-line values if supplied. Changes apply on the next Play In Editor run and last until you close the editor. Standalone and packaged games use their own launch options.
+
+## Command line
+
 After building the Win64 Development editor target, run this from the project root in PowerShell.
 
 ```powershell
