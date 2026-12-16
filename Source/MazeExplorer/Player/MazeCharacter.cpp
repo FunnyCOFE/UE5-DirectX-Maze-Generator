@@ -25,6 +25,15 @@ AMazeCharacter::AMazeCharacter()
     Camera->SetupAttachment(GetCapsuleComponent());
     Camera->SetRelativeLocation(FVector(0, 0, BaseEyeHeight));
     Camera->bUsePawnControlRotation = true;
+
+    // Keep exposure stable when turning from a lit intersection into a dim passage.
+    FPostProcessSettings& Settings = Camera->PostProcessSettings;
+    Settings.bOverride_AutoExposureMethod = true;
+    Settings.AutoExposureMethod = AEM_Manual;
+    Settings.bOverride_AutoExposureApplyPhysicalCameraExposure = true;
+    Settings.AutoExposureApplyPhysicalCameraExposure = false;
+    Settings.bOverride_AutoExposureBias = true;
+    Settings.AutoExposureBias = 0.f;
 }
 
 void AMazeCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)

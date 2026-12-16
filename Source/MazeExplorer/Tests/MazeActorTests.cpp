@@ -5,12 +5,14 @@
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
 #include "CollisionShape.h"
-#include "Components/DirectionalLightComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
+#include "Components/SpotLightComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "Materials/Material.h"
 #include "GameFramework/PlayerController.h"
 #include "Generation/MazeGenerator.h"
 #include "HAL/FileManager.h"
@@ -148,7 +150,7 @@ bool FMazeWallsTest::RunTest(const FString& Parameters)
         }
     }
 
-    auto* Walls = Maze->FindComponentByClass<UInstancedStaticMeshComponent>();
+    auto* Walls = Cast<UInstancedStaticMeshComponent>(Maze->GetRootComponent());
     if (!TestNotNull(TEXT("Wall component"), Walls) || !TestTrue(TEXT("Build walls"), Maze->BuildMaze(Grid)))
     {
         return false;
@@ -230,23 +232,54 @@ bool FMazeFloorTest::RunTest(const FString& Parameters)
         }
     };
 
-    auto* Walls = Maze->FindComponentByClass<UInstancedStaticMeshComponent>();
-    TInlineComponentArray<UStaticMeshComponent*> Meshes(Maze);
-    Meshes.Remove(Walls);
-    if (!TestNotNull(TEXT("Wall component"), Walls) || !TestEqual(TEXT("One floor"), Meshes.Num(), 1) ||
+    auto* Walls = Cast<UInstancedStaticMeshComponent>(Maze->GetRootComponent());
+    auto* Floor = Cast<UStaticMeshComponent>(Maze->GetDefaultSubobjectByName(TEXT("Floor")));
+    auto* Ceiling = Cast<UStaticMeshComponent>(Maze->GetDefaultSubobjectByName(TEXT("Ceiling")));
+    auto* Fixtures = Cast<UInstancedStaticMeshComponent>(Maze->GetDefaultSubobjectByName(TEXT("Fixtures")));
+    if (!TestNotNull(TEXT("Wall component"), Walls) || !TestNotNull(TEXT("Floor"), Floor) ||
+        !TestNotNull(TEXT("Ceiling"), Ceiling) || !TestNotNull(TEXT("Fixtures"), Fixtures) ||
         !TestTrue(TEXT("Build maze"), Maze->BuildMaze(Grid)))
     {
         return false;
     }
-    UStaticMeshComponent* Floor = Meshes[0];
-    auto* Sun = Maze->FindComponentByClass<UDirectionalLightComponent>();
-    TestTrue(TEXT("Inspection light enabled"), Sun && Sun->IsVisible() && Sun->Intensity > 0);
+    TInlineComponentArray<UStaticMeshComponent*> Meshes(Maze);
+    TestEqual(TEXT("Two slabs and two instance batches"), Meshes.Num(), 4);
+    for (UStaticMeshComponent* Mesh : Meshes)
+    {
+        UMaterialInterface* Surface = Mesh->GetMaterial(0);
+        TestTrue(Mesh->GetName() + TEXT(" has the maze material"), Surface && Surface->GetMaterial() &&
+            Surface->GetMaterial()->GetPathName() == TEXT("/Game/Materials/M_Maze.M_Maze"));
+    }
+    TInlineComponentArray<USpotLightComponent*> Lights(Maze);
+    TestEqual(TEXT("One housing per light"), Fixtures->GetInstanceCount(), Lights.Num());
+    TestTrue(TEXT("Lighting present"), Lights.Num() > 0);
+    for (int32 I = 0; I < Lights.Num(); ++I)
+    {
+        const FVector Position = Lights[I]->GetRelativeLocation();
+        const int32 X = FMath::FloorToInt(Position.X / AMazeActor::CellSizeCm);
+        const int32 Y = FMath::FloorToInt(Position.Y / AMazeActor::CellSizeCm);
+        TestTrue(TEXT("Active lamp over an open cell"), Grid.GetCell(X, Y) == EMazeCell::Open &&
+            Lights[I]->IsVisible() && Lights[I]->Intensity > 0);
+        for (int32 J = 0; J < I; ++J)
+        {
+            TestTrue(TEXT("Lamps at least four cells apart"),
+                FVector::Dist2D(Position, Lights[J]->GetRelativeLocation()) >= 4 * AMazeActor::CellSizeCm);
+        }
+    }
+    const FBox LampBounds = Fixtures->CalcBounds(Fixtures->GetComponentTransform()).GetBox();
+    TestEqual(TEXT("Lamp underside"), LampBounds.Min.Z, Origin.Z + AMazeActor::WallHeightCm - 6, 0.01);
+    AddInfo(FString::Printf(TEXT("%s lamps=%d"), *Parameters, Lights.Num()));
     const FBox Bounds = Floor->CalcBounds(Floor->GetComponentTransform()).GetBox();
     const FVector Size = FVector(Grid.GetWidth(), Grid.GetHeight(), 0) * AMazeActor::CellSizeCm;
     TestEqual(TEXT("Floor starts at outer corner"), FVector(Bounds.Min.X, Bounds.Min.Y, Bounds.Max.Z), Origin);
     TestEqual(TEXT("Floor ends at opposite corner"), Bounds.Max, Origin + Size);
     const FBox WallBounds = Walls->CalcBounds(Walls->GetComponentTransform()).GetBox();
     TestEqual(TEXT("Top meets wall bases"), Bounds.Max.Z, WallBounds.Min.Z);
+
+    const FBox Roof = Ceiling->CalcBounds(Ceiling->GetComponentTransform()).GetBox();
+    TestEqual(TEXT("Ceiling meets wall tops"), Roof.Min, Origin + FVector(0, 0, AMazeActor::WallHeightCm));
+    TestEqual(TEXT("Ceiling spans grid"), Roof.Max, Bounds.Max + FVector(0, 0, AMazeActor::WallHeightCm + 20));
+    TestFalse(TEXT("Trim leaves pawn queries clear"), Ceiling->IsCollisionEnabled() || Fixtures->IsCollisionEnabled());
 
     const FVector Start = Maze->CellToWorld(Layout.Start);
     FHitResult Ground;
@@ -315,8 +348,103 @@ bool FMazeFloorTest::RunTest(const FString& Parameters)
 
     if (FParse::Param(FCommandLine::Get(), TEXT("MazeFloorCapture")))
     {
+        Ceiling->SetVisibility(false);
+        Fixtures->SetVisibility(false);
         bCleanupAfterCapture = QueueOverhead(*this, Maze, Walls, Grid, TEXT("Floor-") + Parameters + TEXT(".png"));
     }
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMazeInteriorTest, "MazeExplorer.Rendering.Interior",
+    EAutomationTestFlags::ClientContext | EAutomationTestFlags::ProductFilter)
+
+bool FMazeInteriorTest::RunTest(const FString& Parameters)
+{
+    UWorld* World = GEngine->GetCurrentPlayWorld();
+    APlayerController* Player = World ? World->GetFirstPlayerController() : nullptr;
+    ACharacter* Character = Player ? Player->GetCharacter() : nullptr;
+    FMazeGrid Grid;
+    if (!TestNotNull(TEXT("Local character"), Character) || !Grid.TryInitialize(13, 11))
+    {
+        return false;
+    }
+
+    // A twenty-metre approach to a T, isolated from the random startup maze.
+    for (int32 X = 1; X <= 11; ++X)
+    {
+        if (!Grid.TrySetCell(X, 5, EMazeCell::Open)) { return false; }
+    }
+    for (int32 Y = 1; Y <= 9; ++Y)
+    {
+        if (!Grid.TrySetCell(11, Y, EMazeCell::Open)) { return false; }
+    }
+    AMazeActor* Maze = World->SpawnActor<AMazeActor>(FVector(-4000, -4000, 0), FRotator::ZeroRotator);
+    if (!TestNotNull(TEXT("Interior fixture"), Maze)) { return false; }
+    if (!TestTrue(TEXT("Build interior"), Maze->BuildMaze(Grid)))
+    {
+        Maze->Destroy();
+        return false;
+    }
+
+    const FVector Start = Character->GetActorLocation();
+    const FRotator View = Player->GetControlRotation();
+    const bool bCapture = FParse::Param(FCommandLine::Get(), TEXT("MazeArtCapture"));
+    FString Directory;
+    if (!FParse::Value(FCommandLine::Get(), TEXT("ReportExportPath="), Directory))
+    {
+        Directory = FPaths::AutomationDir();
+    }
+    if (bCapture)
+    {
+        ADD_LATENT_AUTOMATION_COMMAND(FWaitForShadersToFinishCompilingInGame());
+    }
+    auto Inspect = [=, this](const TCHAR* Name, double X, double Pitch, double Yaw)
+    {
+        const FVector Location = Maze->CellToWorld({1, 5}) + FVector(X, 0, Start.Z);
+        const FRotator Facing(Pitch, Yaw, 0);
+        const FString Filename = Directory / (FString(Name) + TEXT(".png"));
+        ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([=] {
+            Character->SetActorLocation(Location, false, nullptr, ETeleportType::TeleportPhysics);
+            Player->SetControlRotation(Facing);
+            return true;
+        }));
+        ADD_LATENT_AUTOMATION_COMMAND(FWaitForEngineFramesCommand(3));
+        ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([=, this] {
+            FVector Eye;
+            FRotator Actual;
+            Player->GetPlayerViewPoint(Eye, Actual);
+            TestTrue(Name, FVector::Dist2D(Eye, Location) < 0.1 && Actual.Equals(Facing, 0.01)
+                && Eye.Z > 0 && Eye.Z < AMazeActor::WallHeightCm - 6);
+            AddInfo(FString::Printf(TEXT("%s eye=%s view=%s"), Name, *Eye.ToString(), *Actual.ToString()));
+            return true;
+        }));
+        if (bCapture)
+        {
+            ADD_LATENT_AUTOMATION_COMMAND(FDelayedFunctionLatentCommand([Filename] {
+                FScreenshotRequest::RequestScreenshot(Filename, false, false);
+            }, 0.6f));
+            ADD_LATENT_AUTOMATION_COMMAND(FUntilCommand([] { return !FScreenshotRequest::IsScreenshotRequested(); },
+                [this] { FScreenshotRequest::Reset(); AddError(TEXT("Interior capture timed out")); return true; }));
+            ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, Filename] {
+                TestTrue(Filename, IFileManager::Get().FileSize(*Filename) > 0);
+                return true;
+            }));
+        }
+    };
+    Inspect(TEXT("Straight"), 0, 0, 0);
+    Inspect(TEXT("Junction"), 1710, 0, 0);
+    Inspect(TEXT("Turn"), 1940, -8, 63);
+    Inspect(TEXT("BetweenLamps"), 1220, 0, 180);
+    Inspect(TEXT("DeadEnd"), 280, 0, 180);
+    Inspect(TEXT("Contact"), -65.9, 0, 180);
+    Inspect(TEXT("Ceiling"), 0, 85, 0);
+    Inspect(TEXT("Floor"), 0, -85, 0);
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([=] {
+        Character->SetActorLocation(Start, false, nullptr, ETeleportType::TeleportPhysics);
+        Player->SetControlRotation(View);
+        Maze->Destroy();
+        return true;
+    }));
     return true;
 }
 

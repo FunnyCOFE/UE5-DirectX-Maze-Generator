@@ -46,15 +46,12 @@ static void CheckMazeWorld(FAutomationTestBase& Test, UWorld* World)
     AActor* Start = Starts[0];
     Test.TestTrue(TEXT("Repeat lookup reuses the start"), Mode->FindPlayerStart(Player) == Start);
     AMazeActor* Maze = CastChecked<AMazeActor>(Mazes[0]);
-    TInlineComponentArray<UInstancedStaticMeshComponent*> Batches(Maze);
-    TInlineComponentArray<UStaticMeshComponent*> Meshes(Maze);
-    if (!Test.TestEqual(TEXT("One wall batch"), Batches.Num(), 1) ||
-        !Test.TestEqual(TEXT("One floor beside the walls"), Meshes.Num(), 2))
+    auto* Walls = Cast<UInstancedStaticMeshComponent>(Maze->GetRootComponent());
+    auto* FloorMesh = Cast<UStaticMeshComponent>(Maze->GetDefaultSubobjectByName(TEXT("Floor")));
+    if (!Test.TestNotNull(TEXT("Wall batch"), Walls) || !Test.TestNotNull(TEXT("Floor"), FloorMesh))
     {
         return;
     }
-    Meshes.Remove(Batches[0]);
-    UInstancedStaticMeshComponent* Walls = Batches[0];
     Test.TestEqual(TEXT("31x31 minus 225 rooms and 224 passages"), Walls->GetInstanceCount(), 512);
     constexpr int32 Size = 31;
     TArray<uint8> Occupied;
@@ -92,7 +89,7 @@ static void CheckMazeWorld(FAutomationTestBase& Test, UWorld* World)
     FHitResult Ground;
     Test.TestTrue(TEXT("Pawn supported at start"), World->LineTraceSingleByChannel(Ground, Pawn,
         Pawn - FVector(0, 0, HalfHeight + 20), ECC_Pawn, FCollisionQueryParams(NAME_None, false, Character))
-        && Ground.GetComponent() == Meshes[0] && Ground.ImpactPoint.Equals(Floor, 0.1)
+        && Ground.GetComponent() == FloorMesh && Ground.ImpactPoint.Equals(Floor, 0.1)
         && Pawn.Z - Floor.Z >= HalfHeight);
     FVector Eye;
     FRotator View;
