@@ -42,11 +42,12 @@ bool MazeGenerator::TryGenerate(int32 Width, int32 Height, int32 Seed, FMazeLayo
         {
             // Only rooms are two steps away. A solid room has never been visited.
             const FIntPoint Next = Room + Direction * RoomStride;
-            if (Next.X >= Border && Next.X < Width - Border && Next.Y >= Border && Next.Y < Height - Border
-                && Grid.GetCell(Next.X, Next.Y) == EMazeCell::Wall)
+            if (Next.X < Border || Next.X >= Width - Border || Next.Y < Border || Next.Y >= Height - Border
+                || Grid.GetCell(Next.X, Next.Y) != EMazeCell::Wall)
             {
-                Choices[Count++] = Direction;
+                continue;
             }
+            Choices[Count++] = Direction;
         }
 
         if (Count == 0)

@@ -206,11 +206,12 @@ static int32 MeasurePaths(const FMazeGrid& Grid, FIntPoint Start, TArray<int32>&
         {
             const FIntPoint Next = Current + Offset;
             const int32 Index = Grid.GetIndex(Next.X, Next.Y);
-            if (Index != INDEX_NONE && Distances[Index] == INDEX_NONE && Grid.GetCell(Next.X, Next.Y) == EMazeCell::Open)
+            if (Index == INDEX_NONE || Distances[Index] != INDEX_NONE || Grid.GetCell(Next.X, Next.Y) != EMazeCell::Open)
             {
-                Distances[Index] = Distances[Grid.GetIndex(Current.X, Current.Y)] + 1;
-                Queue.Add(Next);
+                continue;
             }
+            Distances[Index] = Distances[Grid.GetIndex(Current.X, Current.Y)] + 1;
+            Queue.Add(Next);
         }
     }
     return Queue.Num();

@@ -292,14 +292,15 @@ static bool IsClearOfMazeWalls(const FMazeGrid& Grid, FVector Position, double R
     {
         for (int32 Col = X - 1; Col <= X + 1; ++Col)
         {
-            if (Grid.GetCell(Col, Row) == EMazeCell::Wall)
+            if (Grid.GetCell(Col, Row) != EMazeCell::Wall)
             {
-                const double DX = Position.X - FMath::Clamp(Position.X, Col * Size, (Col + 1) * Size);
-                const double DY = Position.Y - FMath::Clamp(Position.Y, Row * Size, (Row + 1) * Size);
-                if (DX * DX + DY * DY < FMath::Square(Radius - 0.1))
-                {
-                    return false;
-                }
+                continue;
+            }
+            const double DX = Position.X - FMath::Clamp(Position.X, Col * Size, (Col + 1) * Size);
+            const double DY = Position.Y - FMath::Clamp(Position.Y, Row * Size, (Row + 1) * Size);
+            if (DX * DX + DY * DY < FMath::Square(Radius - 0.1))
+            {
+                return false;
             }
         }
     }

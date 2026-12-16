@@ -89,14 +89,15 @@ bool AMazeActor::BuildMaze(const FMazeGrid& Grid, TOptional<FIntPoint> Exit)
         for (const FIntPoint Direction : Directions)
         {
             const FIntPoint From = *Exit - Direction;
-            if (Grid.GetCell(From.X, From.Y) == EMazeCell::Open)
+            if (Grid.GetCell(From.X, From.Y) != EMazeCell::Open)
             {
-                if (ExitDirection != FIntPoint::ZeroValue)
-                {
-                    return false;
-                }
-                ExitDirection = Direction;
+                continue;
             }
+            if (ExitDirection != FIntPoint::ZeroValue)
+            {
+                return false;
+            }
+            ExitDirection = Direction;
         }
         if (ExitDirection == FIntPoint::ZeroValue)
         {
@@ -119,10 +120,11 @@ bool AMazeActor::BuildMaze(const FMazeGrid& Grid, TOptional<FIntPoint> Exit)
     {
         for (int32 X = 0; X < Grid.GetWidth(); ++X)
         {
-            if (Grid.GetCell(X, Y) == EMazeCell::Wall)
+            if (Grid.GetCell(X, Y) != EMazeCell::Wall)
             {
-                Instances.Emplace(FQuat::Identity, CellCenterLocal({X, Y}) + HalfHeight, Scale);
+                continue;
             }
+            Instances.Emplace(FQuat::Identity, CellCenterLocal({X, Y}) + HalfHeight, Scale);
         }
     }
 
@@ -262,13 +264,15 @@ void AMazeActor::OnExitOverlap(UPrimitiveComponent* Trigger, AActor* OtherActor,
     int32 OtherBodyIndex, bool bFromSweep, const FHitResult& SweepResult)
 {
     const APawn* Pawn = Cast<APawn>(OtherActor);
-    if (Pawn && Pawn->IsPlayerControlled() && Trigger->IsCollisionEnabled())
+    if (!Pawn || !Pawn->IsPlayerControlled() || !Trigger->IsCollisionEnabled())
     {
-        Trigger->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-        bCompleted = true;
-        ExitLight->SetLightColor(Markers.CompletedColor);
-        UE_LOG(LogMazeActor, Display, TEXT("Maze exit reached"));
+        return;
     }
+
+    Trigger->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    bCompleted = true;
+    ExitLight->SetLightColor(Markers.CompletedColor);
+    UE_LOG(LogMazeActor, Display, TEXT("Maze exit reached"));
 }
 
 void AMazeActor::PlaceLights(const FMazeGrid& Grid)
@@ -312,10 +316,11 @@ void AMazeActor::PlaceLights(const FMazeGrid& Grid)
             for (int32 X = Cell.X - Radius; X <= Cell.X + Radius; ++X)
             {
                 const int32 Index = Grid.GetIndex(X, Y);
-                if (Index != INDEX_NONE)
+                if (Index == INDEX_NONE)
                 {
-                    Covered[Index] = true;
+                    continue;
                 }
+                Covered[Index] = true;
             }
         }
 

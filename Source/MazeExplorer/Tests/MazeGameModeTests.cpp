@@ -88,14 +88,15 @@ void MazeTests::CheckExitPlacement(FAutomationTestBase& Test, AMazeActor& Maze, 
         TriggerCenter.Z + ExtentZ > ExitFloor.Z);
 
     UInstancedStaticMeshComponent* Diamond = FindObjectFast<UInstancedStaticMeshComponent>(&Maze, TEXT("ExitMarker"));
-    if (Test.TestNotNull(TEXT("Exit marker"), Diamond))
+    if (!Test.TestNotNull(TEXT("Exit marker"), Diamond))
     {
-        Test.TestTrue(TEXT("Visible nonblocking marker"), Diamond->IsVisible() && Diamond->GetInstanceCount() > 0
-            && !Diamond->IsCollisionEnabled() && Diamond->GetMaterial(0) != nullptr);
-        Test.TestTrue(TEXT("Marker in exit cell at light height"),
-            FVector::Dist2D(Diamond->GetComponentLocation(), Center) <= Maze.Geometry.CellSizeCm * 0.5 &&
-            FMath::IsNearlyEqual(Diamond->GetComponentLocation().Z, Center.Z, 0.1));
+        return;
     }
+    Test.TestTrue(TEXT("Visible nonblocking marker"), Diamond->IsVisible() && Diamond->GetInstanceCount() > 0
+        && !Diamond->IsCollisionEnabled() && Diamond->GetMaterial(0) != nullptr);
+    Test.TestTrue(TEXT("Marker in exit cell at light height"),
+        FVector::Dist2D(Diamond->GetComponentLocation(), Center) <= Maze.Geometry.CellSizeCm * 0.5 &&
+        FMath::IsNearlyEqual(Diamond->GetComponentLocation().Z, Center.Z, 0.1));
 }
 
 // Inspect the live world without generating a second layout or relying on wall collision.

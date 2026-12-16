@@ -96,13 +96,18 @@ void AMazeCharacter::UnPossessed()
 
 void AMazeCharacter::ToggleMap()
 {
-    if (const APlayerController* Player = Cast<APlayerController>(GetController()))
+    const APlayerController* Player = Cast<APlayerController>(GetController());
+    if (!Player)
     {
-        if (AMazeMapHUD* HUD = Cast<AMazeMapHUD>(Player->GetHUD()))
-        {
-            HUD->ToggleMap();
-        }
+        return;
     }
+
+    AMazeMapHUD* HUD = Cast<AMazeMapHUD>(Player->GetHUD());
+    if (!HUD)
+    {
+        return;
+    }
+    HUD->ToggleMap();
 }
 
 void AMazeCharacter::Move(const FInputActionValue& Value)

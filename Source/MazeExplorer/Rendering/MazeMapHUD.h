@@ -92,6 +92,8 @@ public:
     bool IsMapVisible() const { return GetVisibleMap() != nullptr; }
 
 private:
+    void DrawMapHint(float RightEdge, float Top);
+
     bool bVisible = false;
     int32 Side = 0;
     TFuture<std::vector<uint8>> Pending;

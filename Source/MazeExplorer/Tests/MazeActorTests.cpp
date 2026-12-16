@@ -68,11 +68,12 @@ static bool QueueOverhead(FAutomationTestBase& Test, AMazeActor* Maze, UInstance
     TArray<TWeakObjectPtr<AMazeActor>> HiddenMazes;
     for (TActorIterator<AMazeActor> It(World); It; ++It)
     {
-        if (*It != Maze && !It->IsHidden())
+        if (*It == Maze || It->IsHidden())
         {
-            HiddenMazes.Add(*It);
-            It->SetActorHiddenInGame(true);
+            continue;
         }
+        HiddenMazes.Add(*It);
+        It->SetActorHiddenInGame(true);
     }
     Player->SetViewTarget(Camera);
     ADD_LATENT_AUTOMATION_COMMAND(FWaitForShadersToFinishCompilingInGame());
@@ -174,14 +175,15 @@ bool FMazeWallsTest::RunTest(const FString& Parameters)
     {
         for (int32 X = 0; X < 9; ++X)
         {
-            if (Rows[Y][X] == '#')
+            if (Rows[Y][X] != '#')
             {
-                FTransform Actual;
-                const FVector Center = Origin + FVector(100.0 + X * 200.0, 100.0 + Y * 200.0, 150.0);
-                const FTransform Expected(FQuat::Identity, Center, FVector(2.0, 2.0, 3.0));
-                TestTrue(FString::Printf(TEXT("World transform at (%d,%d)"), X, Y),
-                    Walls->GetInstanceTransform(Index++, Actual, /*bWorldSpace=*/true) && Actual.Equals(Expected));
+                continue;
             }
+            FTransform Actual;
+            const FVector Center = Origin + FVector(100.0 + X * 200.0, 100.0 + Y * 200.0, 150.0);
+            const FTransform Expected(FQuat::Identity, Center, FVector(2.0, 2.0, 3.0));
+            TestTrue(FString::Printf(TEXT("World transform at (%d,%d)"), X, Y),
+                Walls->GetInstanceTransform(Index++, Actual, /*bWorldSpace=*/true) && Actual.Equals(Expected));
         }
     }
     AddInfo(FString::Printf(TEXT("9x7 instances=%d bounds=%s"), Walls->GetInstanceCount(), *Bounds.ToString()));
@@ -389,11 +391,12 @@ bool FMazeFloorTest::RunTest(const FString& Parameters)
             ++Centers;
             for (FIntPoint Next : {FIntPoint(X + 1, Y), FIntPoint(X, Y + 1)})
             {
-                if (Grid.GetCell(Next.X, Next.Y) == EMazeCell::Open)
+                if (Grid.GetCell(Next.X, Next.Y) != EMazeCell::Open)
                 {
-                    CheckFloor((Center + Maze->CellToWorld(Next)) * 0.5, false);
-                    ++Joins;
+                    continue;
                 }
+                CheckFloor((Center + Maze->CellToWorld(Next)) * 0.5, false);
+                ++Joins;
             }
         }
     }

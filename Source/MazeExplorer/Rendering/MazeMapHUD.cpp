@@ -58,51 +58,55 @@ void AMazeMapHUD::ToggleMap()
         return;
     }
 #if PLATFORM_WINDOWS
-    if (IsRHID3D12())
+    if (!IsRHID3D12())
     {
-        const AMazeGameMode* Mode = GetWorld()->GetAuthGameMode<AMazeGameMode>();
-        if (!Mode)
-        {
-            return;
-        }
-        const FMazeLayout& Layout = Mode->GetLayout();
-        Side = Layout.Grid.GetWidth();
-        std::vector<MazeMapD3D12::Instance> Cells;
-        for (int32 Y = 0; Y < Side; ++Y)
-        {
-            for (int32 X = 0; X < Side; ++X)
-            {
-                if (Layout.Grid.GetCell(X, Y) == EMazeCell::Open)
-                {
-                    using MazeMapD3D12::Tile;
-                    const FIntPoint Cell(X, Y);
-                    Cells.push_back({float(X), float(Y),
-                        Cell == Layout.Start ? Tile::Start : Cell == Layout.Exit ? Tile::Exit : Tile::Passage});
-                }
-            }
-        }
-        TRefCountPtr<ID3D12Device> Device(GetID3D12DynamicRHI()->RHIGetDevice(0));
-
-        const MazeMapD3D12::Palette Colors{ToMapColor(MapSettings.BackgroundColor), ToMapColor(MapSettings.PassageColor),
-            ToMapColor(MapSettings.StartColor), ToMapColor(MapSettings.ExitColor), ToMapColor(MapSettings.DiamondColor),
-            MapSettings.DiamondRadius};
-        Pending = Async(EAsyncExecution::ThreadPool, [Device, Size = Side, Colors, Cells = MoveTemp(Cells)]
-        {
-            std::vector<uint8> Pixels;
-            const long Result = MazeMapD3D12::Render(Device.GetReference(), Size, Cells, Colors, Pixels);
-            if (FAILED(Result))
-            {
-                UE_LOG(LogMazeMap, Warning, TEXT("D3D12 map failed (HRESULT 0x%08x)"), uint32(Result));
-                return std::vector<uint8>();
-            }
-            UE_LOG(LogMazeMap, Display, TEXT("D3D12 map rendered %d cells in one DrawInstanced"), int32(Cells.size()));
-            return Pixels;
-        });
-        bVisible = true;
+        UE_LOG(LogMazeMap, Display, TEXT("The maze map requires Windows and -d3d12"));
         return;
     }
-#endif
+
+    const AMazeGameMode* Mode = GetWorld()->GetAuthGameMode<AMazeGameMode>();
+    if (!Mode)
+    {
+        return;
+    }
+    const FMazeLayout& Layout = Mode->GetLayout();
+    Side = Layout.Grid.GetWidth();
+    std::vector<MazeMapD3D12::Instance> Cells;
+    for (int32 Y = 0; Y < Side; ++Y)
+    {
+        for (int32 X = 0; X < Side; ++X)
+        {
+            if (Layout.Grid.GetCell(X, Y) != EMazeCell::Open)
+            {
+                continue;
+            }
+            using MazeMapD3D12::Tile;
+            const FIntPoint Cell(X, Y);
+            Cells.push_back({float(X), float(Y),
+                Cell == Layout.Start ? Tile::Start : Cell == Layout.Exit ? Tile::Exit : Tile::Passage});
+        }
+    }
+    TRefCountPtr<ID3D12Device> Device(GetID3D12DynamicRHI()->RHIGetDevice(0));
+
+    const MazeMapD3D12::Palette Colors{ToMapColor(MapSettings.BackgroundColor), ToMapColor(MapSettings.PassageColor),
+        ToMapColor(MapSettings.StartColor), ToMapColor(MapSettings.ExitColor), ToMapColor(MapSettings.DiamondColor),
+        MapSettings.DiamondRadius};
+    Pending = Async(EAsyncExecution::ThreadPool, [Device, Size = Side, Colors, Cells = MoveTemp(Cells)]
+    {
+        std::vector<uint8> Pixels;
+        const long Result = MazeMapD3D12::Render(Device.GetReference(), Size, Cells, Colors, Pixels);
+        if (FAILED(Result))
+        {
+            UE_LOG(LogMazeMap, Warning, TEXT("D3D12 map failed (HRESULT 0x%08x)"), uint32(Result));
+            return std::vector<uint8>();
+        }
+        UE_LOG(LogMazeMap, Display, TEXT("D3D12 map rendered %d cells in one DrawInstanced"), int32(Cells.size()));
+        return Pixels;
+    });
+    bVisible = true;
+#else
     UE_LOG(LogMazeMap, Display, TEXT("The maze map requires Windows and -d3d12"));
+#endif
 }
 
 void AMazeMapHUD::DrawHUD()
@@ -111,22 +115,23 @@ void AMazeMapHUD::DrawHUD()
     if (Pending.IsValid() && Pending.IsReady())
     {
         const std::vector<uint8> Pixels = Pending.Consume();
-        if (!Pixels.empty())
+        if (Pixels.empty())
         {
-            constexpr int32 Resolution = MazeMapD3D12::Resolution;
-            MapTexture = UTexture2D::CreateTransient(Resolution, Resolution, PF_R8G8B8A8, NAME_None,
-                TConstArrayView64<uint8>(Pixels.data(), Pixels.size()));
-            if (MapTexture)
-            {
-                MapTexture->SRGB = true;
-                MapTexture->Filter = TF_Bilinear;
-                MapTexture->UpdateResource();
-            }
+            bVisible = false;
+            return;
         }
+
+        constexpr int32 Resolution = MazeMapD3D12::Resolution;
+        MapTexture = UTexture2D::CreateTransient(Resolution, Resolution, PF_R8G8B8A8, NAME_None,
+            TConstArrayView64<uint8>(Pixels.data(), Pixels.size()));
         if (!MapTexture)
         {
             bVisible = false;
+            return;
         }
+        MapTexture->SRGB = true;
+        MapTexture->Filter = TF_Bilinear;
+        MapTexture->UpdateResource();
     }
     if (!GetVisibleMap() || !Canvas || !PlayerOwner || !PlayerOwner->GetPawn())
     {
@@ -153,21 +158,7 @@ void AMazeMapHUD::DrawHUD()
     DrawText(FString::Printf(TEXT("DX12    /    %d x %d"), Side, Side), Style.TextColor, Left + TextInset, TextTop);
     if (Size > Style.MinHintSize)
     {
-        const AMazeCharacter* Character = Cast<AMazeCharacter>(PlayerOwner->GetPawn());
-        if (Character && Character->InputContext && Character->ToggleMapAction)
-        {
-            for (const auto& Mapping : Character->InputContext->GetMappings())
-            {
-                if (Mapping.Action == Character->ToggleMapAction)
-                {
-                    const FString Hint = FString::Printf(TEXT("[%s]"), *Mapping.Key.GetDisplayName().ToString());
-                    float Width, Height;
-                    GetTextSize(Hint, Width, Height);
-                    DrawText(Hint, Style.TextColor, Left + Size - Width - TextInset, TextTop);
-                    break;
-                }
-            }
-        }
+        DrawMapHint(Left + Size - TextInset, TextTop);
     }
     DrawTextureSimple(MapTexture, Left, Top, Size / MazeMapD3D12::Resolution);
 
@@ -188,5 +179,27 @@ void AMazeMapHUD::DrawHUD()
             const FVector2D Wing = Center - Forward * Style.ArrowRearOffset + Right * (Style.ArrowHalfWidth * Sign);
             DrawLine(Tip.X, Tip.Y, Wing.X, Wing.Y, Color, Width);
         }
+    }
+}
+
+void AMazeMapHUD::DrawMapHint(float RightEdge, float Top)
+{
+    const AMazeCharacter* Character = Cast<AMazeCharacter>(PlayerOwner->GetPawn());
+    if (!Character || !Character->InputContext || !Character->ToggleMapAction)
+    {
+        return;
+    }
+
+    for (const auto& Mapping : Character->InputContext->GetMappings())
+    {
+        if (Mapping.Action != Character->ToggleMapAction)
+        {
+            continue;
+        }
+        const FString Hint = FString::Printf(TEXT("[%s]"), *Mapping.Key.GetDisplayName().ToString());
+        float Width, Height;
+        GetTextSize(Hint, Width, Height);
+        DrawText(Hint, MapSettings.TextColor, RightEdge - Width, Top);
+        return;
     }
 }
