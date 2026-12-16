@@ -17,7 +17,8 @@ static bool CheckSignalRecovery(ID3D12Device* Device, const Palette& Colors)
     std::vector<uint8_t> Pixels{42};
     FailNextSignal = true;
     if (Render(Device, 5, Cells, Colors, Pixels) != E_FAIL || Pixels != std::vector<uint8_t>{42} ||
-        CollectFinishedCopies() || Render(Device, 5, Cells, Colors, Pixels) != DXGI_ERROR_WAS_STILL_DRAWING)
+        !HasDeferredCopies() || CollectFinishedCopies() ||
+        Render(Device, 5, Cells, Colors, Pixels) != DXGI_ERROR_WAS_STILL_DRAWING)
         return false;
 
     const ULONGLONG Deadline = GetTickCount64() + 2000;
@@ -27,7 +28,7 @@ static bool CheckSignalRecovery(ID3D12Device* Device, const Palette& Colors)
             return false;
         Sleep(1);
     }
-    return SUCCEEDED(Render(Device, 5, Cells, Colors, Pixels));
+    return !HasDeferredCopies() && SUCCEEDED(Render(Device, 5, Cells, Colors, Pixels));
 }
 #endif
 

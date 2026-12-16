@@ -83,44 +83,61 @@ static std::atomic<bool> HasDeferred = false;
 static std::mutex DeferredMutex;
 static std::vector<Submission*> Deferred;
 
-// Only a renderer worker retries queue operations. The HUD just polls completed fences.
+bool HasDeferredCopies()
+{
+    return HasDeferred.load();
+}
+
+// One worker owns a batch while it checks fences, retries signals and releases
+// resources. Other workers can still defer new submissions without waiting on D3D.
 static HRESULT CollectCopies(ID3D12Device* RetryDevice)
 {
-    if (!HasDeferred.load())
+    if (!HasDeferredCopies())
         return S_OK;
 
+    static bool Collecting = false;
+    std::vector<Submission*> Batch;
+    std::unique_lock<std::mutex> Guard(DeferredMutex);
+    if (Collecting)
+        return DXGI_ERROR_WAS_STILL_DRAWING;
+    Collecting = true;
+    Batch.swap(Deferred);
+    Guard.unlock();
+
     HRESULT Status = S_OK;
-    const std::lock_guard<std::mutex> Guard(DeferredMutex);
-    std::erase_if(Deferred, [&](Submission* Copy)
+    std::erase_if(Batch, [&](Submission* Copy)
     {
         if (Copy->Fence->GetCompletedValue() != 0)
         {
             delete Copy;
             return true;
         }
-        if (RetryDevice && Copy->Device.Get() != RetryDevice)
-            return false;
-
-        // A failed Signal did not enqueue a marker. Retry on the original queue,
-        // after its submitted commands. Never signal from the CPU to fake completion.
-        if (RetryDevice && Copy->NeedsSignal)
+        if (RetryDevice && Copy->Device.Get() == RetryDevice)
         {
-            const HRESULT Result = Copy->Queue->Signal(Copy->Fence.Get(), 1);
-            Copy->NeedsSignal = FAILED(Result);
-            if (FAILED(Result))
-                Status = Result;
+            // Retry on the original queue so completion still fences the GPU work.
+            if (Copy->NeedsSignal)
+            {
+                const HRESULT Result = Copy->Queue->Signal(Copy->Fence.Get(), 1);
+                Copy->NeedsSignal = FAILED(Result);
+                if (FAILED(Result))
+                    Status = Result;
+            }
+            if (SUCCEEDED(Status))
+                Status = DXGI_ERROR_WAS_STILL_DRAWING;
         }
-        if (SUCCEEDED(Status))
-            Status = DXGI_ERROR_WAS_STILL_DRAWING;
         return false;
     });
+
+    Guard.lock();
+    Deferred.insert(Deferred.end(), Batch.begin(), Batch.end());
+    Collecting = false;
     HasDeferred.store(!Deferred.empty());
     return Status;
 }
 
 bool CollectFinishedCopies()
 {
-    return SUCCEEDED(CollectCopies(nullptr));
+    return SUCCEEDED(CollectCopies(nullptr)) && !HasDeferredCopies();
 }
 
 #define MAP_DX_CHECK(Call) do { const HRESULT Result = (Call); if (FAILED(Result)) return Result; } while (false)

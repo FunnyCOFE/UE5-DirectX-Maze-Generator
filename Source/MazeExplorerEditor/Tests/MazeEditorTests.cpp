@@ -35,6 +35,11 @@ static void CheckSizeSlider(FAutomationTestBase& Test, SSlider& Slider, SWidget&
     TGuardValue<TSubclassOf<AGameModeBase>> RestoreMode(Settings->DefaultGameMode, AMazeGameMode::StaticClass());
     TGuardValue<int32> RestoreSize(GetMutableDefault<AMazeGameMode>()->Generation.Size, 53);
     Controls.SlatePrepass(1.f);
+    GetMutableDefault<AMazeGameMode>()->Generation.Size = 41;
+    Controls.SlatePrepass(1.f);
+    Test.TestEqual(TEXT("Size thumb follows edits without recreating the widget"), Slider.GetValue(), 41.f);
+    GetMutableDefault<AMazeGameMode>()->Generation.Size = 53;
+    Controls.SlatePrepass(1.f);
     Test.TestEqual(TEXT("Size thumb follows the class default"), Slider.GetValue(), 53.f);
     Test.TestFalse(TEXT("Reading size preserves inheritance"), Options.GetSizeOverride().IsSet());
     const FGeometry Geometry = FGeometry::MakeRoot(FVector2f(120.f, 20.f), FSlateLayoutTransform());

@@ -31,7 +31,7 @@ To change keys, edit [IMC_Maze](Content/Input/IMC_Maze.uasset) under **Content â
 
 For a fixed layout, turn off **Random Seed** and set **Seed** on the game mode. [Launch options and toolbar overrides](docs/maze-launch.md) take precedence. Keep the spawn height above the capsule half-height and the trigger inset slightly larger than the capsule radius. The supplied surface material receives maze and lamp dimensions from the actor.
 
-In a Blueprint graph, cast **Get Game Mode** to **MazeGameMode** to read the active seed, size, start and exit cells, first direction and open cells. Its **Maze** reference provides **Cell To World** and **Completed**. Cast **Get HUD** to **MazeMapHUD** to call **Toggle Map** or **Is Map Visible**.
+In a Blueprint graph, cast **Get Game Mode** to **MazeGameMode** to read the active seed, size, start and exit cells, first direction and open cells. Its **Maze** reference provides **Cell To World** and **Completed**. Cast **Get HUD** to **MazeMapHUD** to call **Toggle Map** or **Is Map Visible**. Visibility becomes true when the HUD draws the map and clears immediately when you hide it. If the frame no longer fits, the map disappears and returns automatically when space permits. The HUD omits shortcut labels that would overlap the title.
 
 ## Direct3D 12 minimap
 
@@ -39,7 +39,7 @@ Press **M** or launch with `-d3d12 -MazeDX12Map` to reveal the layout. The white
 
 The [native renderer](Source/MazeExplorer/Rendering/MazeMapD3D12.cpp) uses standard C++ and the Windows SDK. It compiles HLSL vertex and pixel shaders, builds a graphics pipeline and draws one quad per open cell in a single `DrawInstanced` call. The [Unreal HUD](Source/MazeExplorer/Rendering/MazeMapHUD.cpp) supplies the device and cells, displays the resulting texture and draws the moving arrow. The static layout costs one GPU readback and texture upload per maze, on first use. The worker waits on its own fence and never writes to the engine's frame buffers.
 
-Ending play does not wait for the minimap. The worker holds its own device reference and gives the copy fence two seconds to complete. On timeout, the map stays hidden. The renderer keeps outstanding resources alive until the fence completes or the device is removed. Press M again after recovery to retry.
+Ending play does not wait for the minimap. The worker holds its own device reference and gives the copy fence two seconds to complete. On timeout, the map stays hidden. A background worker releases outstanding resources once the fence completes or the device is removed. Press M again after recovery to retry.
 
 To check the renderer independently, run the [WARP test](Tools/TestMazeMapD3D12.cpp) from an x64 Visual Studio Developer Command Prompt at the project root. It uses Microsoft's software D3D12 adapter to check fence timeout, recovery after an injected queue signal failure and every cell centre on three grids. Only the standalone test enables failure injection.
 
@@ -99,6 +99,8 @@ The [C++ tests](Source/MazeExplorer/Tests) check grid bounds, determinism, conne
 The optional debug switches accept a square side of 5â€“101 cells (default 31) and a signed 32-bit seed. Preview writes ASCII rows to the game log under `Builds\Win64\MazeExplorer\Saved\Logs`. Use the same build, size and seed to reproduce a layout. See [launch options and sample grid](docs/maze-launch.md).
 
 ## Measure maze construction
+
+For frame timing, run `MazeExplorer.Boot.Launch` with `-d3d12 -MazeProfile -MazeSeed=0`, size 31 or 101, and `-ReportExportPath` set to a writable directory. Each 360-frame capture uses a unique file and replaces `Spawn.csv` or `Interior.csv` only after writing finishes. Check the automation result before using reports from a reused directory.
 
 Use the same Development build, rendering mode, size and seed for each run. Find the first `Maze construction CPU` line in the log for the startup maze. Later lines may belong to test fixtures. The times are game-thread milliseconds.
 

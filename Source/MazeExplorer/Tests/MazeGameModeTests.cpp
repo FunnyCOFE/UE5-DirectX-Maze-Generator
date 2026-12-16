@@ -21,6 +21,7 @@
 #include "Misc/AutomationTest.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Crc.h"
+#include "Misc/Guid.h"
 #include "Misc/Parse.h"
 #include "Player/MazeCharacter.h"
 #include "ProfilingDebugging/CsvProfiler.h"
@@ -46,11 +47,34 @@ static void CheckMapBounds(FAutomationTestBase& Test)
     Test.TestTrue(TEXT("Portrait frame fits"), Left >= Style.Border && Top >= Style.HeaderHeight &&
         Left + Portrait + Style.Border <= 320.f);
     Test.TestEqual(TEXT("No room for a map"), Style.FitToCanvas({1, 1}, Left, Top), 0.f);
+    Test.TestTrue(TEXT("Short shortcut fits beside title"), Style.CanShowHint(180.f, 95.f, 24.f));
+    Test.TestFalse(TEXT("Long shortcut would overlap title"), Style.CanShowHint(180.f, 95.f, 90.f));
+    Test.TestFalse(TEXT("Small maps omit the shortcut"), Style.CanShowHint(150.f, 60.f, 24.f));
+}
+
+static void CheckSeedSelection(FAutomationTestBase& Test)
+{
+    int32 Calls = 0;
+    const TFunction<int32()> NextSeed = [&Calls] { return ++Calls; };
+    FMazeGenerationSettings Settings;
+    FMazeLaunchOptions Options;
+    const FMazeResolvedLaunch Random = Settings.Resolve(Options);
+    Test.TestEqual(TEXT("First random world"), Random.SelectSeed(NextSeed), 1);
+    Test.TestEqual(TEXT("Next world requests a fresh seed"), Random.SelectSeed(NextSeed), 2);
+    Settings.bRandomSeed = false;
+    Settings.Seed = -7;
+    Test.TestEqual(TEXT("Fixed class seed"), Settings.Resolve(Options).SelectSeed(NextSeed), -7);
+    Options.SetSeed(0);
+    Test.TestEqual(TEXT("Explicit zero seed"), Settings.Resolve(Options).SelectSeed(NextSeed), 0);
+    Test.TestEqual(TEXT("Fixed seeds bypass the random provider"), Calls, 2);
+    Options.SetSeed({});
+    Test.TestEqual(TEXT("Clearing the override requests random"), Settings.Resolve(Options).SelectSeed(NextSeed), 3);
 }
 
 bool FMazeLaunchOptionsTest::RunTest(const FString& Parameters)
 {
     CheckMapBounds(*this);
+    CheckSeedSelection(*this);
     const FMazeLaunchOptions Defaults = FMazeLaunchOptions::Parse(
         TEXT("-OtherMazeSize=9 -MazePreview=false -ExecCmds=\"echo -MazeSeed=42\""));
     TestFalse(TEXT("No default size override"), Defaults.GetSizeOverride().IsSet());
@@ -294,6 +318,7 @@ static void QueueMapToggle(AMazeMapHUD* HUD, UGameViewportClient* Client, FKey K
             HUD->ToggleMap();
             return true;
         }));
+        ADD_LATENT_AUTOMATION_COMMAND(FWaitForEngineFramesCommand(2));
         return;
     }
     for (const EInputEvent Event : {IE_Pressed, IE_Released})
@@ -305,6 +330,26 @@ static void QueueMapToggle(AMazeMapHUD* HUD, UGameViewportClient* Client, FKey K
         }));
         ADD_LATENT_AUTOMATION_COMMAND(FWaitForEngineFramesCommand(2));
     }
+}
+
+static void CheckMapResize(FAutomationTestBase& Test, AMazeMapHUD* HUD)
+{
+    const float Margin = HUD->MapSettings.RightMargin;
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([HUD] {
+        HUD->MapSettings.RightMargin = 100000.f;
+        return true;
+    }));
+    ADD_LATENT_AUTOMATION_COMMAND(FWaitForEngineFramesCommand(2));
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([&Test, HUD, Margin] {
+        Test.TestFalse(TEXT("Map hidden when the frame cannot fit"), HUD->IsMapVisible());
+        HUD->MapSettings.RightMargin = Margin;
+        return true;
+    }));
+    ADD_LATENT_AUTOMATION_COMMAND(FWaitForEngineFramesCommand(2));
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([&Test, HUD] {
+        Test.TestTrue(TEXT("Map automatically returns when it fits"), HUD->IsMapVisible());
+        return true;
+    }));
 }
 
 static void CheckMapToggle(FAutomationTestBase& Test)
@@ -332,6 +377,7 @@ static void CheckMapToggle(FAutomationTestBase& Test)
     }
     ADD_LATENT_AUTOMATION_COMMAND(FUntilCommand([HUD] { return HUD->GetVisibleMap() != nullptr; },
         [&Test] { Test.AddError(TEXT("D3D12 map did not appear")); return true; }, 10.f));
+    CheckMapResize(Test, HUD);
     const TSharedRef<TWeakObjectPtr<const UTexture2D>> Original = MakeShared<TWeakObjectPtr<const UTexture2D>>();
     ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([HUD, Original] {
         *Original = HUD->GetVisibleMap();
@@ -354,6 +400,38 @@ static void CheckMapToggle(FAutomationTestBase& Test)
 }
 
 #if CSV_PROFILER
+static void QueueProfileSample(FAutomationTestBase& Test, APlayerController* Player,
+    const FString& Directory, const FString& Name, FVector Position)
+{
+    // BeginCapture enqueues work for a later frame. Never poll a previous run's file.
+    const FString CaptureName = Name + TEXT("-") + FGuid::NewGuid().ToString();
+    const FString Capture = Directory / (CaptureName + TEXT(".csv"));
+    const FString Report = Directory / (Name + TEXT(".csv"));
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Player, Position] {
+        Player->GetCharacter()->SetActorLocation(Position, false, nullptr, ETeleportType::TeleportPhysics);
+        return true;
+    }));
+    ADD_LATENT_AUTOMATION_COMMAND(FWaitForEngineFramesCommand(120));
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([&Test, Player, Directory, Name, CaptureName, Position] {
+        FVector Eye;
+        FRotator View;
+        Player->GetPlayerViewPoint(Eye, View);
+        Test.AddInfo(FString::Printf(TEXT("%s eye=%s view=%s"), *Name, *Eye.ToString(), *View.ToString()));
+        Test.TestTrue(Name + TEXT(" camera on target"), FVector::Dist2D(Eye, Position) < 0.1 && View.IsNearlyZero());
+        FCsvProfiler::Get()->BeginCapture(360, Directory, CaptureName);
+        return true;
+    }));
+    ADD_LATENT_AUTOMATION_COMMAND(FUntilCommand([&Test, Capture, Report] {
+        IFileManager& Files = IFileManager::Get();
+        if (FCsvProfiler::IsCapturing() || FCsvProfiler::Get()->IsWritingFile() || Files.FileSize(*Capture) <= 0)
+        {
+            return false;
+        }
+        Test.TestTrue(TEXT("Saved profile ") + Report, Files.Move(*Report, *Capture, /*Replace=*/true));
+        return true;
+    }, [&Test, Name] { Test.AddError(Name + TEXT(" CSV capture timed out")); return true; }, 60.f));
+}
+
 static void QueueProfile(FAutomationTestBase& Test, UWorld* World)
 {
     FString Directory;
@@ -370,29 +448,9 @@ static void QueueProfile(FAutomationTestBase& Test, UWorld* World)
     ACharacter* Character = Player->GetCharacter();
     const FVector Start = Character->GetActorLocation();
     ADD_LATENT_AUTOMATION_COMMAND(FWaitForShadersToFinishCompilingInGame());
-    const TFunction<void(FString, FVector)> Profile = [&Test, Player, Directory](FString Name, FVector Position) {
-        ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Player, Position] {
-            Player->GetCharacter()->SetActorLocation(Position, false, nullptr, ETeleportType::TeleportPhysics);
-            return true;
-        }));
-        ADD_LATENT_AUTOMATION_COMMAND(FWaitForEngineFramesCommand(120));
-        ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([&Test, Player, Directory, Name, Position] {
-            FVector Eye;
-            FRotator View;
-            Player->GetPlayerViewPoint(Eye, View);
-            Test.AddInfo(FString::Printf(TEXT("%s eye=%s view=%s"), *Name, *Eye.ToString(), *View.ToString()));
-            Test.TestTrue(Name + TEXT(" camera on target"), FVector::Dist2D(Eye, Position) < 0.1 && View.IsNearlyZero());
-            FCsvProfiler::Get()->BeginCapture(360, Directory, Name);
-            return true;
-        }));
-        ADD_LATENT_AUTOMATION_COMMAND(FUntilCommand([Directory, Name] {
-            return !FCsvProfiler::IsCapturing() && !FCsvProfiler::Get()->IsWritingFile()
-                && IFileManager::Get().FileSize(*(Directory / (Name + TEXT(".csv")))) > 0;
-        }, [&Test] { Test.AddError(TEXT("CSV capture timed out")); return true; }, 60.f));
-    };
-    Profile(TEXT("Spawn"), Start);
+    QueueProfileSample(Test, Player, Directory, TEXT("Spawn"), Start);
     const AMazeActor* Maze = Mode->Maze.Get();
-    Profile(TEXT("Interior"), Start + FVector(12.0, 14.0, 0.0) * Maze->Geometry.CellSizeCm);
+    QueueProfileSample(Test, Player, Directory, TEXT("Interior"), Start + FVector(12.0, 14.0, 0.0) * Maze->Geometry.CellSizeCm);
     ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Character, Start] {
         Character->SetActorLocation(Start, false, nullptr, ETeleportType::TeleportPhysics);
         return true;

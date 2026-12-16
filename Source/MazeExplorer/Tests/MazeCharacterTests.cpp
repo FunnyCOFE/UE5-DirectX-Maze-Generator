@@ -162,12 +162,11 @@ struct FMazeMovementKeys
 {
     FKey Forward, Back, Left, Right;
 
-    bool Resolve(FAutomationTestBase& Test, const MazeTests::FPlayerContext& Context)
+    bool Resolve(FAutomationTestBase& Test, const AMazeCharacter& Character, const UEnhancedPlayerInput* Input)
     {
-        const UEnhancedPlayerInput* Input = CastChecked<UEnhancedPlayerInput>(Context.Player->PlayerInput);
-        for (const auto& Mapping : Context.Character->InputContext->GetMappings())
+        for (const auto& Mapping : Character.InputContext->GetMappings())
         {
-            if (Mapping.Action != Context.Character->MoveAction || Mapping.Key.IsAnalog())
+            if (Mapping.Action != Character.MoveAction || Mapping.Key.IsAnalog())
             {
                 continue;
             }
@@ -192,6 +191,45 @@ struct FMazeMovementKeys
     }
 };
 
+struct FMazeMovementContext : MazeTests::FPlayerContext
+{
+    FMazeMovementKeys Move;
+    UEnhancedPlayerInput* Input = nullptr;
+
+    bool Initialize(FAutomationTestBase& Test)
+    {
+        if (!Validate(Test))
+        {
+            return false;
+        }
+        Input = Cast<UEnhancedPlayerInput>(Player->PlayerInput);
+        if (!Test.TestNotNull(TEXT("Enhanced player input"), Input) ||
+            !Test.TestNotNull(TEXT("Maze input mapping context"), Character->InputContext.Get()) ||
+            !Test.TestNotNull(TEXT("Movement action"), Character->MoveAction.Get()) ||
+            !Test.TestNotNull(TEXT("Look action"), Character->LookAction.Get()))
+        {
+            return false;
+        }
+        return Move.Resolve(Test, *Character, Input);
+    }
+};
+
+static void CheckMissingInput(FAutomationTestBase& Test, const MazeTests::FPlayerContext& Context)
+{
+    // Both guards restore the live player before the next engine tick.
+    FMazeMovementContext Probe;
+    {
+        TGuardValue<TObjectPtr<UPlayerInput>> Restore(Context.Player->PlayerInput, nullptr);
+        Test.AddExpectedErrorPlain(TEXT("Enhanced player input"));
+        Test.TestFalse(TEXT("Reject a missing input system"), Probe.Initialize(Test));
+    }
+    {
+        TGuardValue<TObjectPtr<UInputMappingContext>> Restore(Context.Character->InputContext, nullptr);
+        Test.AddExpectedErrorPlain(TEXT("Maze input mapping context"));
+        Test.TestFalse(TEXT("Reject missing mappings"), Probe.Initialize(Test));
+    }
+}
+
 static void CheckCoreBindings(FAutomationTestBase& Test, const MazeTests::FPlayerContext& Context)
 {
     TGuardValue<TObjectPtr<UInputAction>> RestoreMapAction(Context.Character->ToggleMapAction, nullptr);
@@ -211,15 +249,19 @@ static void CheckCoreBindings(FAutomationTestBase& Test, const MazeTests::FPlaye
     Test.TestFalse(TEXT("No shortcut without a toggle action"), Context.Character->GetMapKey().IsValid());
 }
 
-static void QueuePossessionCheck(FAutomationTestBase& Test, MazeTests::FPlayerContext Context)
+static void QueuePossessionCheck(FAutomationTestBase& Test, FMazeMovementContext Context)
 {
-    UEnhancedPlayerInput* Input = CastChecked<UEnhancedPlayerInput>(Context.Player->PlayerInput);
-    const TFunction<void(int32)> CheckMappings = [&Test, Context, Input](int32 Expected)
+    const TFunction<void(int32)> CheckMappings = [&Test, Context](int32 Expected)
     {
+        if (!Test.TestNotNull(TEXT("Mapping context during possession change"), Context.Character->InputContext.Get()) ||
+            !Test.TestTrue(TEXT("Enhanced input remains active"), IsValid(Context.Input) && Context.Player->PlayerInput == Context.Input))
+        {
+            return;
+        }
         for (const auto& Configured : Context.Character->InputContext->GetMappings())
         {
             int32 Count = 0;
-            for (const auto& Mapping : Input->GetEnhancedActionMappingsView())
+            for (const auto& Mapping : Context.Input->GetEnhancedActionMappingsView())
             {
                 Count += Mapping.Key == Configured.Key && Mapping.Action == Configured.Action;
             }
@@ -227,6 +269,7 @@ static void QueuePossessionCheck(FAutomationTestBase& Test, MazeTests::FPlayerCo
         }
     };
     CheckMappings(1);
+    CheckMissingInput(Test, Context);
     CheckCoreBindings(Test, Context);
     Context.Player->UnPossess();
     ADD_LATENT_AUTOMATION_COMMAND(FWaitForEngineFramesCommand(2));
@@ -300,9 +343,8 @@ static void QueueMove(FAutomationTestBase& Test, MazeTests::FPlayerContext Conte
 
 bool FMazeMovementTest::RunTest(const FString& Parameters)
 {
-    const MazeTests::FPlayerContext Context;
-    FMazeMovementKeys Move;
-    if (!Context.Validate(*this) || !Move.Resolve(*this, Context))
+    FMazeMovementContext Context;
+    if (!Context.Initialize(*this))
     {
         return false;
     }
@@ -315,6 +357,7 @@ bool FMazeMovementTest::RunTest(const FString& Parameters)
         QueueMove(*this, Context, Origin, MoveTemp(Keys), View, Expected, bFullSpeed);
     };
 
+    const FMazeMovementKeys& Move = Context.Move;
     const FVector X = FVector::ForwardVector;
     const FVector Y = FVector::RightVector;
     const FRotator Ahead = FRotator::ZeroRotator;
@@ -524,9 +567,8 @@ static void QueueCollisionRoute(FAutomationTestBase& Test, const FMazeMovementKe
 
 bool FMazeCollisionTest::RunTest(const FString& Parameters)
 {
-    const MazeTests::FPlayerContext Context;
-    FMazeMovementKeys Move;
-    if (!Context.Validate(*this) || !Move.Resolve(*this, Context))
+    FMazeMovementContext Context;
+    if (!Context.Initialize(*this))
     {
         return false;
     }
@@ -549,7 +591,7 @@ bool FMazeCollisionTest::RunTest(const FString& Parameters)
     const FRotator View = Context.Player->GetControlRotation();
     UCharacterMovementComponent* Movement = Context.Character->GetCharacterMovement();
     TestFalse(TEXT("Grounded character cannot jump"), Context.Character->CanJump());
-    QueueCollisionRoute(*this, Move, Context, Grid, Maze, Trigger, Light);
+    QueueCollisionRoute(*this, Context.Move, Context, Grid, Maze, Trigger, Light);
     ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([=] {
         Movement->StopMovementImmediately();
         Context.Character->SetActorLocation(Start, false, nullptr, ETeleportType::TeleportPhysics);

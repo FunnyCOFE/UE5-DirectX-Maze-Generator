@@ -22,17 +22,29 @@
 #include "Misc/AutomationTest.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
-#include "Misc/ScopeExit.h"
 #include "Tests/AutomationCommon.h"
 #include "Tests/MazeTestHelpers.h"
 #include "Tests/MazeWorldChecks.h"
 
 struct FScopedMazeFixture
 {
-    explicit FScopedMazeFixture(UWorld& World, FVector Origin)
-        : Maze(World.SpawnActor<AMazeActor>(Origin, FRotator::ZeroRotator))
+    FScopedMazeFixture(FAutomationTestBase& Test, FVector Origin)
     {
+        UWorld* World = GEngine->GetCurrentPlayWorld();
+        if (!Test.TestNotNull(TEXT("Run in a game world"), World))
+        {
+            return;
+        }
+        Maze = World->SpawnActor<AMazeActor>(Origin, FRotator::ZeroRotator);
+        if (Test.TestNotNull(TEXT("Maze actor"), Maze))
+        {
+            Walls = Cast<UInstancedStaticMeshComponent>(Maze->GetRootComponent());
+            Test.TestNotNull(TEXT("Wall component"), Walls);
+        }
     }
+
+    FScopedMazeFixture(const FScopedMazeFixture&) = delete;
+    FScopedMazeFixture& operator=(const FScopedMazeFixture&) = delete;
 
     ~FScopedMazeFixture()
     {
@@ -42,7 +54,8 @@ struct FScopedMazeFixture
         }
     }
 
-    AMazeActor* Maze;
+    AMazeActor* Maze = nullptr;
+    UInstancedStaticMeshComponent* Walls = nullptr;
     bool bCleanupAfterCapture = false;
 };
 
@@ -185,19 +198,13 @@ static void CheckInvalidStarts(FAutomationTestBase& Test, AMazeActor* Maze)
 
 bool FMazeWallsTest::RunTest(const FString& Parameters)
 {
-    UWorld* World = GEngine->GetCurrentPlayWorld();
-    if (!TestNotNull(TEXT("Run in a game world"), World))
-    {
-        return false;
-    }
-
     const FVector Origin(500.0, -800.0, 50.0);
-    FScopedMazeFixture Fixture(*World, Origin);
-    AMazeActor* Maze = Fixture.Maze;
-    if (!TestNotNull(TEXT("Maze actor"), Maze))
+    FScopedMazeFixture Fixture(*this, Origin);
+    if (!Fixture.Walls)
     {
         return false;
     }
+    AMazeActor* Maze = Fixture.Maze;
     FMazeGrid Grid;
     TestFalse(TEXT("Reject empty grid"), Maze->BuildMaze(Grid));
     CheckInvalidStarts(*this, Maze);
@@ -207,8 +214,8 @@ bool FMazeWallsTest::RunTest(const FString& Parameters)
     }
     TestFalse(TEXT("Reject a wall as the exit"), Maze->BuildMaze(Grid, FIntPoint(0, 0)));
     TestFalse(TEXT("Reject an exit with two open neighbors"), Maze->BuildMaze(Grid, FIntPoint(2, 1)));
-    UInstancedStaticMeshComponent* Walls = Cast<UInstancedStaticMeshComponent>(Maze->GetRootComponent());
-    if (!TestNotNull(TEXT("Wall component"), Walls) || !TestTrue(TEXT("Build walls"), Maze->BuildMaze(Grid)))
+    UInstancedStaticMeshComponent* Walls = Fixture.Walls;
+    if (!TestTrue(TEXT("Build walls"), Maze->BuildMaze(Grid)))
     {
         return false;
     }
@@ -242,16 +249,14 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMazeSettingsTest, "MazeExplorer.Rendering.Sett
 
 bool FMazeSettingsTest::RunTest(const FString& Parameters)
 {
-    UWorld* World = GEngine->GetCurrentPlayWorld();
+    const FVector Origin(-5000.0, -5000.0, 0.0);
+    FScopedMazeFixture Fixture(*this, Origin);
     FMazeLayout Layout;
-    if (!World || !TestTrue(TEXT("Generate small maze"), MazeGenerator::TryGenerate(5, 5, 0, Layout)))
+    if (!Fixture.Walls || !TestTrue(TEXT("Generate small maze"), MazeGenerator::TryGenerate(5, 5, 0, Layout)))
     {
         return false;
     }
-    const FVector Origin(-5000.0, -5000.0, 0.0);
-    AMazeActor* Maze = World->SpawnActor<AMazeActor>(Origin, FRotator::ZeroRotator);
-    if (!TestNotNull(TEXT("Settings fixture"), Maze)) { return false; }
-    ON_SCOPE_EXIT { Maze->Destroy(); };
+    AMazeActor* Maze = Fixture.Maze;
     Maze->Geometry.CellSizeCm = 240.0;
     Maze->Geometry.WallHeightCm = 600.0;
     Maze->Geometry.SlabThicknessCm = 30.0;
@@ -262,7 +267,7 @@ bool FMazeSettingsTest::RunTest(const FString& Parameters)
     if (!TestTrue(TEXT("Build with non-default settings"), Maze->BuildMaze(Layout))) { return false; }
 
     TestEqual(TEXT("Scaled cell center"), Maze->CellToWorld({1, 1}), Origin + FVector(360.0, 360.0, 0.0));
-    UInstancedStaticMeshComponent* Walls = CastChecked<UInstancedStaticMeshComponent>(Maze->GetRootComponent());
+    UInstancedStaticMeshComponent* Walls = Fixture.Walls;
     const FBox Bounds = Walls->CalcBounds(Walls->GetComponentTransform()).GetBox();
     TestEqual(TEXT("Scaled wall bounds"), Bounds.Max, Origin + FVector(1200.0, 1200.0, 600.0));
     UStaticMeshComponent* Floor = CastChecked<UStaticMeshComponent>(Maze->GetDefaultSubobjectByName(TEXT("Floor")));
@@ -278,7 +283,7 @@ bool FMazeSettingsTest::RunTest(const FString& Parameters)
     }
     UBoxComponent* Trigger = Maze->FindComponentByClass<UBoxComponent>();
     UPointLightComponent* ExitLight = FindObjectFast<UPointLightComponent>(Maze, TEXT("ExitLight"));
-    APlayerController* Player = World->GetFirstPlayerController();
+    APlayerController* Player = Maze->GetWorld()->GetFirstPlayerController();
     ACharacter* Character = Player ? Player->GetCharacter() : nullptr;
     if (!TestNotNull(TEXT("Exit trigger"), Trigger) || !TestNotNull(TEXT("Exit light"), ExitLight) ||
         !TestNotNull(TEXT("Player character"), Character)) { return false; }
@@ -423,9 +428,7 @@ bool FMazeFloorTest::RunTest(const FString& Parameters)
 {
     const FIntPoint Dimensions = Parameters == TEXT("9x7") ? FIntPoint(9, 7) : FIntPoint(31, 31);
     FMazeLayout Layout;
-    UWorld* World = GEngine->GetCurrentPlayWorld();
-    if (!TestNotNull(TEXT("Run in a game world"), World) ||
-        !TestTrue(TEXT("Generate layout"), MazeGenerator::TryGenerate(Dimensions.X, Dimensions.Y, 0, Layout)))
+    if (!TestTrue(TEXT("Generate layout"), MazeGenerator::TryGenerate(Dimensions.X, Dimensions.Y, 0, Layout)))
     {
         return false;
     }
@@ -433,19 +436,18 @@ bool FMazeFloorTest::RunTest(const FString& Parameters)
     const FMazeGrid& Grid = Layout.Grid;
     // Keep pawn-channel probes clear of the startup maze and its blocking walls.
     const FVector Origin(500.0, -800.0 - Dimensions.Y * GetDefault<AMazeActor>()->Geometry.CellSizeCm, 50.0);
-    FScopedMazeFixture Fixture(*World, Origin);
-    AMazeActor* Maze = Fixture.Maze;
-    if (!TestNotNull(TEXT("Maze actor"), Maze))
+    FScopedMazeFixture Fixture(*this, Origin);
+    UInstancedStaticMeshComponent* Walls = Fixture.Walls;
+    if (!Walls)
     {
         return false;
     }
-    UInstancedStaticMeshComponent* Walls = Cast<UInstancedStaticMeshComponent>(Maze->GetRootComponent());
+    AMazeActor* Maze = Fixture.Maze;
     UStaticMeshComponent* Floor = Cast<UStaticMeshComponent>(Maze->GetDefaultSubobjectByName(TEXT("Floor")));
     UStaticMeshComponent* Ceiling = Cast<UStaticMeshComponent>(Maze->GetDefaultSubobjectByName(TEXT("Ceiling")));
     UInstancedStaticMeshComponent* Fixtures = Cast<UInstancedStaticMeshComponent>(Maze->GetDefaultSubobjectByName(TEXT("Fixtures")));
-    if (!TestNotNull(TEXT("Wall component"), Walls) || !TestNotNull(TEXT("Floor"), Floor) ||
-        !TestNotNull(TEXT("Ceiling"), Ceiling) || !TestNotNull(TEXT("Fixtures"), Fixtures) ||
-        !TestTrue(TEXT("Build maze"), Maze->BuildMaze(Grid)))
+    if (!TestNotNull(TEXT("Floor"), Floor) || !TestNotNull(TEXT("Ceiling"), Ceiling) ||
+        !TestNotNull(TEXT("Fixtures"), Fixtures) || !TestTrue(TEXT("Build maze"), Maze->BuildMaze(Grid)))
     {
         return false;
     }

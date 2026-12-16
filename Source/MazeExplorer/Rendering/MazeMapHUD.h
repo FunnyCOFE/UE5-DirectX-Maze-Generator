@@ -71,7 +71,9 @@ struct FMazeMapSettings
     FColor DiamondColor = FColor(230, 255, 255);
 
     static constexpr float HeaderHeight = 26.f;
+    static constexpr float TextInset = 6.f;
     float FitToCanvas(FIntPoint CanvasSize, float& Left, float& Top) const;
+    bool CanShowHint(float Size, float TitleWidth, float HintWidth) const;
 };
 
 UCLASS()
@@ -82,7 +84,7 @@ class AMazeMapHUD : public AHUD
 public:
     virtual void BeginPlay() override;
     virtual void DrawHUD() override;
-    const UTexture2D* GetVisibleMap() const { return bVisible ? MapTexture.Get() : nullptr; }
+    const UTexture2D* GetVisibleMap() const { return IsMapVisible() ? MapTexture.Get() : nullptr; }
 
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Maze")
     FMazeMapSettings MapSettings;
@@ -90,19 +92,24 @@ public:
     UFUNCTION(BlueprintCallable, Category = "Maze")
     void ToggleMap();
 
+    // True after the map was drawn. Hiding the map clears visibility immediately.
     UFUNCTION(BlueprintPure, Category = "Maze")
-    bool IsMapVisible() const { return GetVisibleMap() != nullptr; }
+    bool IsMapVisible() const { return bMapDrawn && bShowHUD && !bShowDebugInfo; }
 
 private:
     void UpdateMapTexture();
     void DrawMapFrame(const APawn& Pawn, float Left, float Top, float Size);
     void DrawMapArrow(const APawn& Pawn, const class AMazeActor& Maze, float Left, float Top, float Size);
-    void DrawMapHint(const APawn& Pawn, float RightEdge, float Top);
+    void DrawMapHint(const APawn& Pawn, float RightEdge, float Top, float Size, float TitleWidth);
 
     TWeakObjectPtr<const APawn> HintPawn;
     FString MapHint;
     FString MapTitle;
-    bool bVisible = false;
+    bool bMapRequested = false;
+    bool bMapDrawn = false;
+#if PLATFORM_WINDOWS
+    TFuture<bool> Cleanup;
+#endif
     int32 Side = 0;
     TFuture<std::vector<uint8>> Pending;
 

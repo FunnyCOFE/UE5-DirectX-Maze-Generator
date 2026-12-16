@@ -6,6 +6,8 @@
 #include "GameMapsSettings.h"
 #include "Game/MazeGameMode.h"
 #include "ToolMenus.h"
+#include "UObject/StrongObjectPtr.h"
+#include "UObject/UObjectGlobals.h"
 #include "Widgets/Input/SEditableTextBox.h"
 #include "Widgets/Input/SNumericEntryBox.h"
 #include "Widgets/Input/SSlider.h"
@@ -16,30 +18,58 @@
 
 #define LOCTEXT_NAMESPACE "MazePlayToolbar"
 
-static int32 GetSliderSize(const FMazeLaunchOptions& Options)
+// Keep the project class loaded for the widget's lifetime. Read the current
+// level override and class defaults directly so edits show up without a reload.
+struct FMazeSizeSource
 {
-    if (const TOptional<int32> Override = Options.GetSizeOverride())
-    {
-        return *Override;
-    }
-    const UWorld* World = GEditor ? GEditor->GetEditorWorldContext().World() : nullptr;
-    const AWorldSettings* Settings = World ? World->GetWorldSettings() : nullptr;
-    UClass* Mode = Settings ? Settings->DefaultGameMode.Get() : nullptr;
-    if (!Mode)
+    TStrongObjectPtr<UClass> ProjectMode;
+
+    void Refresh()
     {
         const FSoftClassPath Path(UGameMapsSettings::GetGlobalDefaultGameMode());
-        Mode = Path.ResolveClass();
-        if (!Mode && Path.IsValid())
+        ProjectMode.Reset(Path.IsValid() ? Path.TryLoadClass<AGameModeBase>() : nullptr);
+    }
+
+    void OnSettingsChanged(UObject* Object, FPropertyChangedEvent&)
+    {
+        if (Object == GetDefault<UGameMapsSettings>())
         {
-            Mode = Path.TryLoadClass<AGameModeBase>();
+            Refresh();
         }
     }
-    const AMazeGameMode* Defaults = Mode ? Cast<AMazeGameMode>(Mode->GetDefaultObject()) : nullptr;
-    return Defaults ? Defaults->Generation.Resolve(Options).Size : FMazeLaunchOptions::DefaultSize;
-}
+
+    void OnReplaced(const FCoreUObjectDelegates::FReplacementObjectMap& Replacements)
+    {
+        if (UObject* const* Replacement = Replacements.Find(ProjectMode.Get()))
+        {
+            ProjectMode.Reset(Cast<UClass>(*Replacement));
+        }
+    }
+
+    int32 GetSize(const FMazeLaunchOptions& Options) const
+    {
+        if (const TOptional<int32> Override = Options.GetSizeOverride())
+        {
+            return *Override;
+        }
+        const UWorld* World = GEditor ? GEditor->GetEditorWorldContext().World() : nullptr;
+        const AWorldSettings* Settings = World ? World->GetWorldSettings() : nullptr;
+        UClass* Mode = Settings ? Settings->DefaultGameMode.Get() : nullptr;
+        if (!Mode)
+        {
+            Mode = ProjectMode.Get();
+        }
+        const AMazeGameMode* Defaults = Mode ? Cast<AMazeGameMode>(Mode->GetDefaultObject(false)) : nullptr;
+        return Defaults ? Defaults->Generation.Resolve(Options).Size : FMazeLaunchOptions::DefaultSize;
+    }
+};
 
 static TSharedRef<SWidget> CreateSizeControls(FMazeLaunchOptions& Options)
 {
+    const TSharedRef<FMazeSizeSource> Source = MakeShared<FMazeSizeSource>();
+    Source->Refresh();
+    FCoreUObjectDelegates::OnObjectPropertyChanged.AddSP(Source, &FMazeSizeSource::OnSettingsChanged);
+    FCoreUObjectDelegates::OnObjectsReplaced.AddSP(Source, &FMazeSizeSource::OnReplaced);
     return SNew(SHorizontalBox)
         + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(8.f, 0.f, 5.f, 0.f)
         [
@@ -54,8 +84,8 @@ static TSharedRef<SWidget> CreateSizeControls(FMazeLaunchOptions& Options)
                 .MinValue(FMazeLaunchOptions::MinSize)
                 .MaxValue(FMazeLaunchOptions::MaxSize)
                 .StepSize(1.f)
-                .Value_Lambda([&Options] { return static_cast<float>(GetSliderSize(Options)); })
-                .OnMouseCaptureBegin_Lambda([&Options] { Options.SetSize(GetSliderSize(Options)); })
+                .Value_Lambda([&Options, Source] { return static_cast<float>(Source->GetSize(Options)); })
+                .OnMouseCaptureBegin_Lambda([&Options, Source] { Options.SetSize(Source->GetSize(Options)); })
                 .OnValueChanged_Lambda([&Options](float Value) { Options.SetSize(FMath::RoundToInt(Value)); })
             ]
         ]

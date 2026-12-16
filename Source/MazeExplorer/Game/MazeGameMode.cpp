@@ -199,7 +199,7 @@ void AMazeGameMode::InitGame(const FString& MapName, const FString& Options, FSt
 
     // InitGame runs once per world, before login and the first start lookup.
     const FMazeResolvedLaunch Launch = ResolveLaunch(*GetWorld(), Generation);
-    ActiveSeed = Launch.Seed ? *Launch.Seed : MazeGenerator::MakeRandomSeed();
+    ActiveSeed = Launch.SelectSeed(MazeGenerator::MakeRandomSeed);
     UE_LOG(LogMazeGame, Display, TEXT("Generating maze in %s, seed=%d size=%d"), *MapName, ActiveSeed, Launch.Size);
     const TCHAR* Reason = CreateMaze(Launch.Size);
     if (!Reason)

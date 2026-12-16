@@ -38,9 +38,6 @@ static MazeMapD3D12::Color ToMapColor(FColor Color)
     constexpr float MaxChannel = 255.f;
     return {Color.R / MaxChannel, Color.G / MaxChannel, Color.B / MaxChannel, 1.f};
 }
-#endif
-
-#if PLATFORM_WINDOWS
 static std::vector<MazeMapD3D12::Instance> CollectMapCells(const FMazeLayout& Layout, int32 Side)
 {
     std::vector<MazeMapD3D12::Instance> Cells;
@@ -81,7 +78,8 @@ void AMazeMapHUD::ToggleMap()
 {
     if (MapTexture || Pending.IsValid())
     {
-        bVisible = !bVisible;
+        bMapRequested = !bMapRequested;
+        bMapDrawn = false;
         HintPawn.Reset();
         return;
     }
@@ -112,7 +110,7 @@ void AMazeMapHUD::ToggleMap()
     {
         return RenderMazeMap(Device.GetReference(), Size, Colors, Cells);
     });
-    bVisible = true;
+    bMapRequested = true;
 #else
     UE_LOG(LogMazeMap, Display, TEXT("The maze map requires Windows and -d3d12"));
 #endif
@@ -120,27 +118,28 @@ void AMazeMapHUD::ToggleMap()
 
 void AMazeMapHUD::UpdateMapTexture()
 {
-    if (Pending.IsValid() && Pending.IsReady())
+    if (!Pending.IsValid() || !Pending.IsReady())
     {
-        const std::vector<uint8> Pixels = Pending.Consume();
-        if (Pixels.empty())
-        {
-            bVisible = false;
-            return;
-        }
-
-        constexpr int32 Resolution = MazeMapD3D12::Resolution;
-        MapTexture = UTexture2D::CreateTransient(Resolution, Resolution, PF_R8G8B8A8, NAME_None,
-            TConstArrayView64<uint8>(Pixels.data(), Pixels.size()));
-        if (!MapTexture)
-        {
-            bVisible = false;
-            return;
-        }
-        MapTexture->SRGB = true;
-        MapTexture->Filter = TF_Bilinear;
-        MapTexture->UpdateResource();
+        return;
     }
+    const std::vector<uint8> Pixels = Pending.Consume();
+    if (Pixels.empty())
+    {
+        bMapRequested = false;
+        return;
+    }
+
+    constexpr int32 Resolution = MazeMapD3D12::Resolution;
+    MapTexture = UTexture2D::CreateTransient(Resolution, Resolution, PF_R8G8B8A8, NAME_None,
+        TConstArrayView64<uint8>(Pixels.data(), Pixels.size()));
+    if (!MapTexture)
+    {
+        bMapRequested = false;
+        return;
+    }
+    MapTexture->SRGB = true;
+    MapTexture->Filter = TF_Bilinear;
+    MapTexture->UpdateResource();
 }
 
 float FMazeMapSettings::FitToCanvas(FIntPoint CanvasSize, float& Left, float& Top) const
@@ -154,14 +153,24 @@ float FMazeMapSettings::FitToCanvas(FIntPoint CanvasSize, float& Left, float& To
     return Size;
 }
 
+bool FMazeMapSettings::CanShowHint(float Size, float TitleWidth, float HintWidth) const
+{
+    // Reserve both outer insets and a gap between the title and key label.
+    return Size > MinHintSize && TitleWidth + HintWidth + 3.f * TextInset <= Size;
+}
+
 void AMazeMapHUD::DrawHUD()
 {
+    bMapDrawn = false;
     Super::DrawHUD();
 #if PLATFORM_WINDOWS
-    MazeMapD3D12::CollectFinishedCopies();
+    if (MazeMapD3D12::HasDeferredCopies() && (!Cleanup.IsValid() || Cleanup.IsReady()))
+    {
+        Cleanup = Async(EAsyncExecution::ThreadPool, &MazeMapD3D12::CollectFinishedCopies);
+    }
 #endif
     UpdateMapTexture();
-    if (!GetVisibleMap() || !Canvas || !PlayerOwner)
+    if (!bMapRequested || !MapTexture || !Canvas || !PlayerOwner)
     {
         return;
     }
@@ -181,6 +190,7 @@ void AMazeMapHUD::DrawHUD()
     }
     DrawMapFrame(*Pawn, Left, Top, Size);
     DrawMapArrow(*Pawn, *Maze, Left, Top, Size);
+    bMapDrawn = true;
 }
 
 void AMazeMapHUD::DrawMapFrame(const APawn& Pawn, float Left, float Top, float Size)
@@ -188,7 +198,7 @@ void AMazeMapHUD::DrawMapFrame(const APawn& Pawn, float Left, float Top, float S
     const FMazeMapSettings& Style = MapSettings;
     constexpr float HeaderHeight = FMazeMapSettings::HeaderHeight;
     constexpr float AccentWidth = 3.f;
-    constexpr float TextInset = 6.f;
+    constexpr float TextInset = FMazeMapSettings::TextInset;
     const float HeaderTop = Top - HeaderHeight;
     const float TextTop = HeaderTop + Style.Border;
     DrawRect(Style.FrameColor, Left - Style.Border, HeaderTop,
@@ -204,7 +214,7 @@ void AMazeMapHUD::DrawMapFrame(const APawn& Pawn, float Left, float Top, float S
     DrawText(MapTitle, Style.TextColor, Left + TextInset, TextTop);
     if (Size > Style.MinHintSize)
     {
-        DrawMapHint(Pawn, Left + Size - TextInset, TextTop);
+        DrawMapHint(Pawn, Left + Size - TextInset, TextTop, Size, Width);
     }
 }
 
@@ -240,7 +250,7 @@ static FString FindMapHint(const APawn& Pawn)
     return Key.IsValid() ? FString::Printf(TEXT("[%s]"), *Key.GetDisplayName().ToString()) : FString();
 }
 
-void AMazeMapHUD::DrawMapHint(const APawn& Pawn, float RightEdge, float Top)
+void AMazeMapHUD::DrawMapHint(const APawn& Pawn, float RightEdge, float Top, float Size, float TitleWidth)
 {
     if (HintPawn.Get() != &Pawn)
     {
@@ -253,5 +263,8 @@ void AMazeMapHUD::DrawMapHint(const APawn& Pawn, float RightEdge, float Top)
     }
     float Width, Height;
     GetTextSize(MapHint, Width, Height);
-    DrawText(MapHint, MapSettings.TextColor, RightEdge - Width, Top);
+    if (MapSettings.CanShowHint(Size, TitleWidth, Width))
+    {
+        DrawText(MapHint, MapSettings.TextColor, RightEdge - Width, Top);
+    }
 }

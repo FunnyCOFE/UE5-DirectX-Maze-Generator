@@ -2,6 +2,7 @@
 
 #include "GameFramework/GameModeBase.h"
 #include "Generation/MazeGenerator.h"
+#include "Templates/Function.h"
 #include "MazeGameMode.generated.h"
 
 class APlayerStart;
@@ -51,6 +52,11 @@ struct FMazeResolvedLaunch
     int32 Size;
     TOptional<int32> Seed;
     bool bPreview;
+
+    int32 SelectSeed(TFunctionRef<int32()> RandomSeed) const
+    {
+        return Seed ? *Seed : RandomSeed();
+    }
 };
 
 USTRUCT(BlueprintType)
