@@ -74,8 +74,47 @@ struct Submission
     ComPtr<ID3D12GraphicsCommandList> List;
     ComPtr<ID3D12Fence> Fence;
     ComPtr<ID3D12Device> Device;
-    bool NeedsSignal = false;
+    unsigned SignalFailures = 0;
 };
+
+constexpr unsigned CopyTimeoutMs = 2000;
+#ifdef MAZE_MAP_TEST
+unsigned FailSignals = 0;
+#endif
+
+static HRESULT SignalCopy(Submission& Copy)
+{
+#ifdef MAZE_MAP_TEST
+    if (FailSignals)
+    {
+        --FailSignals;
+        return E_FAIL;
+    }
+#endif
+    // Only the original queue can fence the submitted GPU work.
+    return Copy.Queue->Signal(Copy.Fence.Get(), 1);
+}
+
+static HRESULT CheckDeferredCopy(Submission& Copy, bool ExplicitRetry)
+{
+    // Device removal also completes the fence (UINT64_MAX).
+    if (Copy.Fence->GetCompletedValue() != 0)
+        return S_OK;
+
+    constexpr unsigned MaxBackgroundRetries = 3;
+    if (!Copy.SignalFailures || (!ExplicitRetry && Copy.SignalFailures > MaxBackgroundRetries))
+        return DXGI_ERROR_WAS_STILL_DRAWING;
+
+    const HRESULT Result = SignalCopy(Copy);
+    if (FAILED(Result))
+    {
+        ++Copy.SignalFailures;
+        return Result;
+    }
+    Copy.SignalFailures = 0;
+    // A user retry can finish recovery and render in one request. Cleanup only polls.
+    return ExplicitRetry ? WaitForCopy(*Copy.Fence.Get(), CopyTimeoutMs) : DXGI_ERROR_WAS_STILL_DRAWING;
+}
 
 // No detached callbacks into an unloaded game module. A permanently stalled
 // submission must survive module teardown until the OS reclaims the device.
@@ -107,24 +146,15 @@ static HRESULT CollectCopies(ID3D12Device* RetryDevice)
     HRESULT Status = S_OK;
     std::erase_if(Batch, [&](Submission* Copy)
     {
-        if (Copy->Fence->GetCompletedValue() != 0)
+        const bool ExplicitRetry = RetryDevice && Copy->Device.Get() == RetryDevice;
+        const HRESULT Result = CheckDeferredCopy(*Copy, ExplicitRetry);
+        if (SUCCEEDED(Result))
         {
             delete Copy;
             return true;
         }
-        if (RetryDevice && Copy->Device.Get() == RetryDevice)
-        {
-            // Retry on the original queue so completion still fences the GPU work.
-            if (Copy->NeedsSignal)
-            {
-                const HRESULT Result = Copy->Queue->Signal(Copy->Fence.Get(), 1);
-                Copy->NeedsSignal = FAILED(Result);
-                if (FAILED(Result))
-                    Status = Result;
-            }
-            if (SUCCEEDED(Status))
-                Status = DXGI_ERROR_WAS_STILL_DRAWING;
-        }
+        if (ExplicitRetry)
+            Status = Result;
         return false;
     });
 
@@ -271,22 +301,13 @@ static HRESULT RecordCommands(ID3D12Device* Device, Submission& Copy, UINT Count
     return Copy.List->Close();
 }
 
-#ifdef MAZE_MAP_TEST
-bool FailNextSignal = false;
-#endif
-
 static HRESULT SubmitAndWait(ID3D12Device* Device, std::unique_ptr<Submission>& Copy)
 {
     ID3D12CommandList* Commands[] = {Copy->List.Get()};
     Copy->Queue->ExecuteCommandLists(1, Commands);
-    constexpr unsigned CopyTimeoutMs = 2000;
-#ifdef MAZE_MAP_TEST
-    HRESULT Status = FailNextSignal ? E_FAIL : Copy->Queue->Signal(Copy->Fence.Get(), 1);
-    FailNextSignal = false;
-#else
-    HRESULT Status = Copy->Queue->Signal(Copy->Fence.Get(), 1);
-#endif
-    Copy->NeedsSignal = FAILED(Status);
+    HRESULT Status = SignalCopy(*Copy);
+    if (FAILED(Status))
+        Copy->SignalFailures = 1;
     if (SUCCEEDED(Status))
         Status = WaitForCopy(*Copy->Fence.Get(), CopyTimeoutMs);
 

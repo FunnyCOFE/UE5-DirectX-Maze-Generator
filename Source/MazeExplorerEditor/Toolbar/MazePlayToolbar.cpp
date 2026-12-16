@@ -23,19 +23,19 @@
 struct FMazeSizeSource
 {
     TStrongObjectPtr<UClass> ProjectMode;
+    FString ProjectPath;
 
-    void Refresh()
+    UClass* GetProjectMode()
     {
-        const FSoftClassPath Path(UGameMapsSettings::GetGlobalDefaultGameMode());
-        ProjectMode.Reset(Path.IsValid() ? Path.TryLoadClass<AGameModeBase>() : nullptr);
-    }
-
-    void OnSettingsChanged(UObject* Object, FPropertyChangedEvent&)
-    {
-        if (Object == GetDefault<UGameMapsSettings>())
+        // The Level Editor can change this path without a property-change event.
+        const FString CurrentPath = UGameMapsSettings::GetGlobalDefaultGameMode();
+        if (ProjectPath != CurrentPath)
         {
-            Refresh();
+            ProjectPath = CurrentPath;
+            const FSoftClassPath Path(ProjectPath);
+            ProjectMode.Reset(Path.IsValid() ? Path.TryLoadClass<AGameModeBase>() : nullptr);
         }
+        return ProjectMode.Get();
     }
 
     void OnReplaced(const FCoreUObjectDelegates::FReplacementObjectMap& Replacements)
@@ -46,7 +46,7 @@ struct FMazeSizeSource
         }
     }
 
-    int32 GetSize(const FMazeLaunchOptions& Options) const
+    int32 GetSize(const FMazeLaunchOptions& Options)
     {
         if (const TOptional<int32> Override = Options.GetSizeOverride())
         {
@@ -57,7 +57,7 @@ struct FMazeSizeSource
         UClass* Mode = Settings ? Settings->DefaultGameMode.Get() : nullptr;
         if (!Mode)
         {
-            Mode = ProjectMode.Get();
+            Mode = GetProjectMode();
         }
         const AMazeGameMode* Defaults = Mode ? Cast<AMazeGameMode>(Mode->GetDefaultObject(false)) : nullptr;
         return Defaults ? Defaults->Generation.Resolve(Options).Size : FMazeLaunchOptions::DefaultSize;
@@ -67,8 +67,6 @@ struct FMazeSizeSource
 static TSharedRef<SWidget> CreateSizeControls(FMazeLaunchOptions& Options)
 {
     const TSharedRef<FMazeSizeSource> Source = MakeShared<FMazeSizeSource>();
-    Source->Refresh();
-    FCoreUObjectDelegates::OnObjectPropertyChanged.AddSP(Source, &FMazeSizeSource::OnSettingsChanged);
     FCoreUObjectDelegates::OnObjectsReplaced.AddSP(Source, &FMazeSizeSource::OnReplaced);
     return SNew(SHorizontalBox)
         + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(8.f, 0.f, 5.f, 0.f)

@@ -5,6 +5,7 @@
 #include "Editor.h"
 #include "Engine/World.h"
 #include "GameFramework/WorldSettings.h"
+#include "GameMapsSettings.h"
 #include "Misc/AutomationTest.h"
 #include "Tests/AutomationCommon.h"
 #include "Tests/AutomationEditorCommon.h"
@@ -27,6 +28,21 @@ static void CheckSeedCommits(FAutomationTestBase& Test, ISlateEditableTextWidget
     Options.Reset();
     Field.OnTextCommitted(FText::GetEmpty(), ETextCommit::OnEnter);
     Test.TestTrue(TEXT("Enter on an empty field explicitly selects random"), Options.HasSeedOverride() && !Options.GetSeed());
+}
+
+static void CheckProjectMode(FAutomationTestBase& Test, SSlider& Slider, SWidget& Controls)
+{
+    AWorldSettings* Settings = GEditor->GetEditorWorldContext().World()->GetWorldSettings();
+    TGuardValue<TSubclassOf<AGameModeBase>> RestoreMode(Settings->DefaultGameMode, nullptr);
+    TGuardValue<int32> RestoreSize(GetMutableDefault<AMazeGameMode>()->Generation.Size, 47);
+    const FString Original = UGameMapsSettings::GetGlobalDefaultGameMode();
+    UGameMapsSettings::SetGlobalDefaultGameMode(AGameModeBase::StaticClass()->GetPathName());
+    Controls.SlatePrepass(1.f);
+    Test.TestEqual(TEXT("Non-maze project mode uses fallback"), Slider.GetValue(), float(FMazeLaunchOptions::DefaultSize));
+    UGameMapsSettings::SetGlobalDefaultGameMode(AMazeGameMode::StaticClass()->GetPathName());
+    Controls.SlatePrepass(1.f);
+    Test.TestEqual(TEXT("Existing slider follows a direct project mode change"), Slider.GetValue(), 47.f);
+    UGameMapsSettings::SetGlobalDefaultGameMode(Original);
 }
 
 static void CheckSizeSlider(FAutomationTestBase& Test, SSlider& Slider, SWidget& Controls, FMazeLaunchOptions& Options)
@@ -83,6 +99,7 @@ bool FMazeToolbarTest::RunTest(const FString& Parameters)
         return false;
     }
 
+    CheckProjectMode(*this, *static_cast<SSlider*>(Sliders[0]), Controls.Get());
     CheckSizeSlider(*this, *static_cast<SSlider*>(Sliders[0]), Controls.Get(), Options);
     CheckSeedCommits(*this, *SeedField, Options);
 

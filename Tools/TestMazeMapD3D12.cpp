@@ -9,18 +9,18 @@ using Microsoft::WRL::ComPtr;
 using namespace MazeMapD3D12;
 
 #ifdef MAZE_MAP_TEST
-namespace MazeMapD3D12 { extern bool FailNextSignal; }
+namespace MazeMapD3D12 { extern unsigned FailSignals; }
 
 static bool CheckSignalRecovery(ID3D12Device* Device, const Palette& Colors)
 {
     const std::vector<Instance> Cells{{1.f, 1.f, Tile::Start}};
     std::vector<uint8_t> Pixels{42};
-    FailNextSignal = true;
+    FailSignals = 1;
     if (Render(Device, 5, Cells, Colors, Pixels) != E_FAIL || Pixels != std::vector<uint8_t>{42} ||
-        !HasDeferredCopies() || CollectFinishedCopies() ||
-        Render(Device, 5, Cells, Colors, Pixels) != DXGI_ERROR_WAS_STILL_DRAWING)
+        !HasDeferredCopies())
         return false;
 
+    // No new render request should be needed to release the original submission.
     const ULONGLONG Deadline = GetTickCount64() + 2000;
     while (!CollectFinishedCopies())
     {
@@ -28,7 +28,22 @@ static bool CheckSignalRecovery(ID3D12Device* Device, const Palette& Colors)
             return false;
         Sleep(1);
     }
-    return !HasDeferredCopies() && SUCCEEDED(Render(Device, 5, Cells, Colors, Pixels));
+    if (HasDeferredCopies() || FAILED(Render(Device, 5, Cells, Colors, Pixels)))
+        return false;
+
+    // One submission plus three background retries. Later polls must only check the fence.
+    FailSignals = 5;
+    if (Render(Device, 5, Cells, Colors, Pixels) != E_FAIL)
+        return false;
+    for (unsigned Poll = 0; Poll < 10; ++Poll)
+    {
+        if (CollectFinishedCopies())
+            return false;
+    }
+    if (FailSignals != 1 || !HasDeferredCopies())
+        return false;
+    FailSignals = 0;
+    return SUCCEEDED(Render(Device, 5, Cells, Colors, Pixels)) && !HasDeferredCopies();
 }
 #endif
 

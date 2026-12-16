@@ -159,15 +159,38 @@ bool FMazeMapSettings::CanShowHint(float Size, float TitleWidth, float HintWidth
     return Size > MinHintSize && TitleWidth + HintWidth + 3.f * TextInset <= Size;
 }
 
-void AMazeMapHUD::DrawHUD()
-{
-    bMapDrawn = false;
-    Super::DrawHUD();
 #if PLATFORM_WINDOWS
-    if (MazeMapD3D12::HasDeferredCopies() && (!Cleanup.IsValid() || Cleanup.IsReady()))
+void AMazeMapHUD::PollDeferredCopies()
+{
+    if (Cleanup.IsValid() && !Cleanup.IsReady())
+    {
+        return;
+    }
+    if (Cleanup.IsValid() && !Cleanup.Consume())
+    {
+        // Keep checking for late completion or device removal without dispatching every frame.
+        CleanupDelay = FMath::Clamp(CleanupDelay * 2.0, 0.1, 5.0);
+        NextCleanupTime = FPlatformTime::Seconds() + CleanupDelay;
+    }
+    if (!MazeMapD3D12::HasDeferredCopies())
+    {
+        CleanupDelay = NextCleanupTime = 0.0;
+        return;
+    }
+    if (FPlatformTime::Seconds() >= NextCleanupTime)
     {
         Cleanup = Async(EAsyncExecution::ThreadPool, &MazeMapD3D12::CollectFinishedCopies);
     }
+}
+#endif
+
+void AMazeMapHUD::DrawHUD()
+{
+    // ReceiveDrawHUD can query the last completed draw, or toggle the map.
+    Super::DrawHUD();
+    bMapDrawn = false;
+#if PLATFORM_WINDOWS
+    PollDeferredCopies();
 #endif
     UpdateMapTexture();
     if (!bMapRequested || !MapTexture || !Canvas || !PlayerOwner)

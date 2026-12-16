@@ -31,7 +31,7 @@ To change keys, edit [IMC_Maze](Content/Input/IMC_Maze.uasset) under **Content â
 
 For a fixed layout, turn off **Random Seed** and set **Seed** on the game mode. [Launch options and toolbar overrides](docs/maze-launch.md) take precedence. Keep the spawn height above the capsule half-height and the trigger inset slightly larger than the capsule radius. The supplied surface material receives maze and lamp dimensions from the actor.
 
-In a Blueprint graph, cast **Get Game Mode** to **MazeGameMode** to read the active seed, size, start and exit cells, first direction and open cells. Its **Maze** reference provides **Cell To World** and **Completed**. Cast **Get HUD** to **MazeMapHUD** to call **Toggle Map** or **Is Map Visible**. Visibility becomes true when the HUD draws the map and clears immediately when you hide it. If the frame no longer fits, the map disappears and returns automatically when space permits. The HUD omits shortcut labels that would overlap the title.
+In a Blueprint graph, cast **Get Game Mode** to **MazeGameMode** to read the active seed, size, start and exit cells, first direction and open cells. Its **Maze** reference provides **Cell To World** and **Completed**. Cast **Get HUD** to **MazeMapHUD** to call **Toggle Map** or **Is Map Visible**. During **Receive Draw HUD**, visibility reflects the last completed draw. Hiding the map clears visibility immediately. If the frame no longer fits, the map disappears and returns automatically when space permits. The HUD omits shortcut labels that would overlap the title.
 
 ## Direct3D 12 minimap
 
@@ -39,7 +39,7 @@ Press **M** or launch with `-d3d12 -MazeDX12Map` to reveal the layout. The white
 
 The [native renderer](Source/MazeExplorer/Rendering/MazeMapD3D12.cpp) uses standard C++ and the Windows SDK. It compiles HLSL vertex and pixel shaders, builds a graphics pipeline and draws one quad per open cell in a single `DrawInstanced` call. The [Unreal HUD](Source/MazeExplorer/Rendering/MazeMapHUD.cpp) supplies the device and cells, displays the resulting texture and draws the moving arrow. The static layout costs one GPU readback and texture upload per maze, on first use. The worker waits on its own fence and never writes to the engine's frame buffers.
 
-Ending play does not wait for the minimap. The worker holds its own device reference and gives the copy fence two seconds to complete. On timeout, the map stays hidden. A background worker releases outstanding resources once the fence completes or the device is removed. Press M again after recovery to retry.
+Ending play does not wait for the minimap. The worker holds its own device reference and gives the copy fence two seconds to complete. On timeout, the map stays hidden. If queue signaling fails, the HUD schedules up to three background retries on the original queue. Cleanup checks back at increasing intervals up to five seconds and releases resources only after fence completion or device removal. Press M to retry rendering.
 
 To check the renderer independently, run the [WARP test](Tools/TestMazeMapD3D12.cpp) from an x64 Visual Studio Developer Command Prompt at the project root. It uses Microsoft's software D3D12 adapter to check fence timeout, recovery after an injected queue signal failure and every cell centre on three grids. Only the standalone test enables failure injection.
 
@@ -78,7 +78,7 @@ Run the following from the same project root after packaging, with the editor cl
 .\Scripts\Test-MazePackage.ps1
 ```
 
-[The check script](Scripts/Test-MazePackage.ps1) launches the archived executable three times. It checks JSON counts and log errors because Unreal can exit with code zero even when no tests match.
+[The check script](Scripts/Test-MazePackage.ps1) launches the archived executable three times. It checks JSON counts and log errors because Unreal can exit with code zero even when no tests match. Each launch has a five-minute timeout. Pass `-TimeoutSeconds 600` to allow ten minutes per launch. On timeout the script stops that launch and its child processes and reports the log and output paths.
 
 | Run | Expected observations |
 | --- | --- |

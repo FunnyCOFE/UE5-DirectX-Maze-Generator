@@ -29,7 +29,7 @@ namespace MazeMapD3D12
     long WaitForCopy(ID3D12Fence& Fence, unsigned TimeoutMs);
     // The game thread only reads the flag. All D3D operations run on workers.
     bool HasDeferredCopies();
-    // Worker only. Returns false while a deferred copy is still in flight.
+    // Worker only. Retries failed queue signals up to three times. Back off while false.
     bool CollectFinishedCopies();
 
     // Returns a failing HRESULT on timeout or device loss. Only success replaces RGBA.

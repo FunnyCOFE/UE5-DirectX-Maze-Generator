@@ -332,6 +332,27 @@ static void QueueMapToggle(AMazeMapHUD* HUD, UGameViewportClient* Client, FKey K
     }
 }
 
+static void CheckMapDrawEvent(FAutomationTestBase& Test, AMazeMapHUD* HUD, FViewport* Viewport)
+{
+#if !UE_BUILD_SHIPPING
+    // Observe the actual Blueprint event dispatch for one draw, even with an empty HUD graph.
+    bool bVisibleInEvent = false;
+    const FOnProcessEvent Previous = AActor::ProcessEventDelegate;
+    const FOnProcessEvent Observer = FOnProcessEvent::CreateLambda(
+        [&](AActor* Actor, UFunction* Function, void* Args)
+        {
+            if (Actor == HUD && Function->GetFName() == TEXT("ReceiveDrawHUD"))
+            {
+                bVisibleInEvent = HUD->IsMapVisible();
+            }
+            return Previous.IsBound() && Previous.Execute(Actor, Function, Args);
+        });
+    TGuardValue<FOnProcessEvent> Restore(AActor::ProcessEventDelegate, Observer);
+    Viewport->Draw(false);
+    Test.TestTrue(TEXT("ReceiveDrawHUD sees the previous visible frame"), bVisibleInEvent);
+#endif
+}
+
 static void CheckMapResize(FAutomationTestBase& Test, AMazeMapHUD* HUD)
 {
     const float Margin = HUD->MapSettings.RightMargin;
@@ -377,12 +398,13 @@ static void CheckMapToggle(FAutomationTestBase& Test)
     }
     ADD_LATENT_AUTOMATION_COMMAND(FUntilCommand([HUD] { return HUD->GetVisibleMap() != nullptr; },
         [&Test] { Test.AddError(TEXT("D3D12 map did not appear")); return true; }, 10.f));
-    CheckMapResize(Test, HUD);
     const TSharedRef<TWeakObjectPtr<const UTexture2D>> Original = MakeShared<TWeakObjectPtr<const UTexture2D>>();
-    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([HUD, Original] {
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([&Test, HUD, Original, Client = Context.Client] {
         *Original = HUD->GetVisibleMap();
+        CheckMapDrawEvent(Test, HUD, Client->Viewport);
         return true;
     }));
+    CheckMapResize(Test, HUD);
     QueueMapToggle(HUD, Context.Client, Key);
     ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([&Test, HUD] {
         Test.TestNull(TEXT("Toggle hides the map"), HUD->GetVisibleMap());

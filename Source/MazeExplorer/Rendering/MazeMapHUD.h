@@ -92,7 +92,7 @@ public:
     UFUNCTION(BlueprintCallable, Category = "Maze")
     void ToggleMap();
 
-    // True after the map was drawn. Hiding the map clears visibility immediately.
+    // Reports the last completed draw, including during ReceiveDrawHUD. Hiding clears it immediately.
     UFUNCTION(BlueprintPure, Category = "Maze")
     bool IsMapVisible() const { return bMapDrawn && bShowHUD && !bShowDebugInfo; }
 
@@ -108,7 +108,10 @@ private:
     bool bMapRequested = false;
     bool bMapDrawn = false;
 #if PLATFORM_WINDOWS
+    void PollDeferredCopies();
     TFuture<bool> Cleanup;
+    double NextCleanupTime = 0.0;
+    double CleanupDelay = 0.0;
 #endif
     int32 Side = 0;
     TFuture<std::vector<uint8>> Pending;

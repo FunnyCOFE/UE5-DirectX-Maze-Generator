@@ -1,10 +1,41 @@
 # Verify the archived Development game without opening the editor.
+param(
+    [ValidateRange(1, 86400)]
+    [int]$TimeoutSeconds = 300
+)
+
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $game = Join-Path $root 'Builds\Win64\MazeExplorer.exe'
 $out = Join-Path $root "Saved\PackageChecks\$(Get-Date -Format yyyyMMdd-HHmmss-fff)"
 $render = '-d3d12 -RenderOffscreen -windowed -ResX=960 -ResY=600 -ForceRes'
 Write-Host "Reports and logs in $out"
+
+function Invoke-MazeGame($name, $arguments, $dir) {
+    $process = Start-Process -FilePath $game -ArgumentList $arguments -WindowStyle Hidden -PassThru
+    try {
+        # Retain the process handle for ExitCode in Windows PowerShell 5.1.
+        $null = $process.Handle
+        if ($process.WaitForExit($TimeoutSeconds * 1000)) {
+            return $process.ExitCode
+        }
+
+        # The archive executable launches the game as a child. Target only this run.
+        $message = "$name timed out after $TimeoutSeconds seconds. Inspect $dir.log and $dir"
+        $stop = Start-Process -FilePath "$env:SystemRoot\System32\taskkill.exe" `
+            -ArgumentList '/PID', $process.Id, '/T', '/F' -WindowStyle Hidden -PassThru
+        try {
+            if (!$stop.WaitForExit(10000) -or ($stop.ExitCode -and !$process.HasExited)) {
+                throw "$message. Failed to stop process tree $($process.Id)."
+            }
+        } finally {
+            $stop.Dispose()
+        }
+        throw $message
+    } finally {
+        $process.Dispose()
+    }
+}
 
 function Invoke-MazePackageTest($name, $filter, $expected, $options) {
     $dir = Join-Path $out $name
@@ -17,10 +48,11 @@ function Invoke-MazePackageTest($name, $filter, $expected, $options) {
         "`"-ReportExportPath=$dir`""
         "`"-AbsLog=$dir.log`""
     )
-    $process = Start-Process -FilePath $game -ArgumentList $arguments -WindowStyle Hidden -Wait -PassThru
+    $exitCode = Invoke-MazeGame $name $arguments $dir
+    if ($exitCode -ne 0) { throw "$name exited with code $exitCode. Inspect $dir.log" }
     # Unreal can exit successfully with no matching tests. Require a new, complete report.
     $report = Get-Content "$dir\index.json" -Raw | ConvertFrom-Json
-    if ($process.ExitCode -or $report.succeeded -ne $expected -or $report.failed -or
+    if ($report.succeeded -ne $expected -or $report.failed -or
         $report.succeededWithWarnings -or $report.notRun -or $report.inProcess -or
         (Select-String -Quiet -Path "$dir.log" -Pattern ': (Fatal )?Error:')) {
         throw "$name failed. Inspect $dir.log and $dir\index.json"
