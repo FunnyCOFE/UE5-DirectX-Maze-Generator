@@ -9,6 +9,7 @@
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "Generation/MazeGenerator.h"
@@ -56,6 +57,16 @@ static bool QueueOverhead(FAutomationTestBase& Test, AMazeActor* Maze, UInstance
     const TWeakObjectPtr<ACameraActor> View = Camera;
     const TWeakObjectPtr<AMazeActor> Subject = Maze;
     const TWeakObjectPtr<UInstancedStaticMeshComponent> Component = Walls;
+    // Keep the startup maze out of the isolated wall and floor reference images.
+    TArray<TWeakObjectPtr<AMazeActor>> HiddenMazes;
+    for (TActorIterator<AMazeActor> It(World); It; ++It)
+    {
+        if (*It != Maze && !It->IsHidden())
+        {
+            HiddenMazes.Add(*It);
+            It->SetActorHiddenInGame(true);
+        }
+    }
     Player->SetViewTarget(Camera);
     ADD_LATENT_AUTOMATION_COMMAND(FWaitForShadersToFinishCompilingInGame());
     ADD_LATENT_AUTOMATION_COMMAND(FDelayedFunctionLatentCommand([Filename] {
@@ -72,6 +83,10 @@ static bool QueueOverhead(FAutomationTestBase& Test, AMazeActor* Maze, UInstance
         Test.TestTrue(TEXT("Wall count unchanged after capture"),
             Component.IsValid() && Component->GetInstanceCount() == WallCount);
         if (Viewer.IsValid()) { Viewer->SetViewTarget(Previous.Get()); }
+        for (const auto& Hidden : HiddenMazes)
+        {
+            if (Hidden.IsValid()) { Hidden->SetActorHiddenInGame(false); }
+        }
         if (View.IsValid()) { View->Destroy(); }
         if (Subject.IsValid()) { Subject->Destroy(); }
         return true;

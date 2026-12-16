@@ -37,5 +37,8 @@ private:
     UPROPERTY(VisibleAnywhere, Category = "Maze")
     TObjectPtr<UDirectionalLightComponent> Sun;
 
+    UPROPERTY(VisibleAnywhere, Category = "Maze")
+    TObjectPtr<UDirectionalLightComponent> WallFill;
+
     bool bMazeBuilt = false;
 };

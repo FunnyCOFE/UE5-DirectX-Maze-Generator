@@ -35,6 +35,15 @@ AMazeActor::AMazeActor()
     Sun->SetIntensity(10.0f);
     Sun->SetCastShadows(false);
     Sun->SetVisibility(false);
+
+    // At eye level the two wall faces opposite the sun otherwise disappear into black.
+    WallFill = CreateDefaultSubobject<UDirectionalLightComponent>(TEXT("WallFill"));
+    WallFill->SetupAttachment(Walls);
+    WallFill->SetMobility(EComponentMobility::Movable);
+    WallFill->SetRelativeRotation(FRotator(0, 145, 0));
+    WallFill->SetIntensity(1.6f);
+    WallFill->SetCastShadows(false);
+    WallFill->SetVisibility(false);
 }
 
 FVector AMazeActor::CellCenterLocal(FIntPoint Cell)
@@ -81,6 +90,7 @@ bool AMazeActor::BuildMaze(const FMazeGrid& Grid)
     UMaterialInstanceDynamic* Surface = Floor->CreateDynamicMaterialInstance(0, Walls->GetMaterial(0));
     Surface->SetVectorParameterValue(TEXT("Color"), FLinearColor(0.12f, 0.22f, 0.32f));
     Sun->SetVisibility(true);
+    WallFill->SetVisibility(true);
     bMazeBuilt = true;
     return true;
 }
