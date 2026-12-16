@@ -214,7 +214,8 @@ bool FMazeFloorTest::RunTest(const FString& Parameters)
     }
 
     const FMazeGrid& Grid = Layout.Grid;
-    const FVector Origin(500, -800, 50);
+    // Keep pawn-channel probes clear of the startup maze and its blocking walls.
+    const FVector Origin(500, -800 - Dimensions.Y * AMazeActor::CellSizeCm, 50);
     AMazeActor* Maze = World->SpawnActor<AMazeActor>(Origin, FRotator::ZeroRotator);
     if (!TestNotNull(TEXT("Maze actor"), Maze))
     {
@@ -275,17 +276,26 @@ bool FMazeFloorTest::RunTest(const FString& Parameters)
         }
     }
 
+    int32 WallHits = 0;
     int32 Centers = 0;
     int32 Joins = 0;
     for (int32 Y = 0; Y < Grid.GetHeight(); ++Y)
     {
         for (int32 X = 0; X < Grid.GetWidth(); ++X)
         {
-            if (Grid.GetCell(X, Y) != EMazeCell::Open)
+            const FVector Center = Maze->CellToWorld({X, Y});
+            if (Grid.GetCell(X, Y) == EMazeCell::Wall)
             {
+                const FVector Top = Center + FVector(0, 0, AMazeActor::WallHeightCm);
+                FHitResult Hit;
+                if (TestTrue(FString::Printf(TEXT("Wall blocks pawn at (%d,%d)"), X, Y),
+                    World->LineTraceSingleByChannel(Hit, Top + FVector(0, 0, 50), Center, ECC_Pawn) &&
+                    Hit.GetComponent() == Walls && Hit.ImpactPoint.Equals(Top, 0.1)))
+                {
+                    ++WallHits;
+                }
                 continue;
             }
-            const FVector Center = Maze->CellToWorld({X, Y});
             CheckFloor(Center, false);
             ++Centers;
             for (FIntPoint Next : {FIntPoint(X + 1, Y), FIntPoint(X, Y + 1)})
@@ -299,8 +309,9 @@ bool FMazeFloorTest::RunTest(const FString& Parameters)
         }
     }
     TestTrue(TEXT("Multiple connected corridor cells"), Centers > 1 && Joins > 0);
-    AddInfo(FString::Printf(TEXT("%s floor=%s probes=5 corridor centers=%d joins=%d"),
-        *Parameters, *Bounds.ToString(), Centers, Joins));
+    TestEqual(TEXT("Every wall blocks the pawn channel"), WallHits, Walls->GetInstanceCount());
+    AddInfo(FString::Printf(TEXT("%s floor=%s probes=5 corridor centers=%d joins=%d blocking walls=%d"),
+        *Parameters, *Bounds.ToString(), Centers, Joins, WallHits));
 
     if (FParse::Param(FCommandLine::Get(), TEXT("MazeFloorCapture")))
     {

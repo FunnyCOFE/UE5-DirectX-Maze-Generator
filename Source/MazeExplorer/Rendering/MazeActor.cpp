@@ -14,7 +14,8 @@ AMazeActor::AMazeActor()
     PrimaryActorTick.bCanEverTick = false;
     Walls = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("Walls"));
     SetRootComponent(Walls);
-    Walls->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    Walls->SetCollisionProfileName(UCollisionProfile::BlockAllDynamic_ProfileName);
+    Walls->CanCharacterStepUpOn = ECB_No;
     Walls->SetCanEverAffectNavigation(false);
 
     static ConstructorHelpers::FObjectFinder<UStaticMesh> Cube(TEXT("/Engine/BasicShapes/Cube.Cube"));
