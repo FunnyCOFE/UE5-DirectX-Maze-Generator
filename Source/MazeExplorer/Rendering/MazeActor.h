@@ -4,6 +4,7 @@
 #include "MazeActor.generated.h"
 
 class FMazeGrid;
+struct FMazeLayout;
 class UInstancedStaticMeshComponent;
 class UMaterialInterface;
 class UPointLightComponent;
@@ -23,12 +24,15 @@ public:
     // The actor origin is the outer corner of (0, 0). Return the cell centre at floor level.
     FVector CellToWorld(FIntPoint Cell) const;
 
-    // Build once per actor. An exit, when supplied, must be an open dead end.
+    // Generated layouts mark both endpoints. Grid fixtures can omit the markers.
+    [[nodiscard]] bool BuildMaze(const FMazeLayout& Layout);
     [[nodiscard]] bool BuildMaze(const FMazeGrid& Grid, TOptional<FIntPoint> Exit = {});
 
 private:
     static FVector CellCenterLocal(FIntPoint Cell);
     void PlaceLights(const FMazeGrid& Grid);
+    enum class EMarker { Start, Exit };
+    UPointLightComponent* PlaceMarker(EMarker Kind, FIntPoint Cell, FIntPoint Direction);
     void PlaceExit(FIntPoint Cell, FIntPoint Direction);
 
     UFUNCTION()

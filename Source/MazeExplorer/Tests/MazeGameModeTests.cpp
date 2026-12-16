@@ -127,6 +127,18 @@ static void CheckMazeWorld(FAutomationTestBase& Test, UWorld* World)
 
     const FVector Floor = Maze->CellToWorld({1, 1});
     const FVector Forward = Start->GetActorForwardVector();
+    auto* House = FindObjectFast<UInstancedStaticMeshComponent>(Maze, TEXT("StartMarker"));
+    auto* StartLight = FindObjectFast<UPointLightComponent>(Maze, TEXT("StartLight"));
+    if (!Test.TestNotNull(TEXT("Start marker"), House) || !Test.TestNotNull(TEXT("Start light"), StartLight))
+    {
+        return;
+    }
+    const FVector Center = Floor + FVector(0, 0, AMazeActor::WallHeightCm * 0.5);
+    const FLinearColor Amber = StartLight->GetLightColor();
+    Test.TestTrue(TEXT("Nonblocking house behind spawn"), House->IsVisible() && House->GetInstanceCount() > 0
+        && !House->IsCollisionEnabled() && House->GetComponentLocation().Equals(Center - Forward * 96, 0.1));
+    Test.TestTrue(TEXT("Amber light at start"), StartLight->GetComponentLocation().Equals(Center)
+        && StartLight->IsVisible() && StartLight->Intensity > 0 && Amber.R > Amber.G && Amber.G > Amber.B);
     const bool bAlongX = Forward.Equals(FVector::ForwardVector);
     Test.TestTrue(TEXT("Faces +X or +Y"), bAlongX || Forward.Equals(FVector::RightVector));
     const int32 StartIndex = Size + 1; // (1,1)
@@ -160,6 +172,7 @@ static void CheckMazeWorld(FAutomationTestBase& Test, UWorld* World)
         Character->SetActorLocation(FVector(Exit.X, Exit.Y, Pawn.Z), false, nullptr, ETeleportType::TeleportPhysics);
         Test.TestTrue(TEXT("PIE exit turns green and disarms"), !Trigger->IsCollisionEnabled()
             && Light->GetLightColor().G > Light->GetLightColor().B);
+        Test.TestTrue(TEXT("Start stays amber"), StartLight->GetLightColor().Equals(Amber));
         Test.AddInfo(TEXT("PIE blue to green at ") + Exit.ToString());
     }
 }
@@ -169,22 +182,41 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMazeLaunchTest, "MazeExplorer.Boot.Launch",
 
 bool FMazeLaunchTest::RunTest(const FString& Parameters)
 {
-    CheckMazeWorld(*this, GEngine->GetCurrentPlayWorld());
+    UWorld* World = GEngine->GetCurrentPlayWorld();
+    CheckMazeWorld(*this, World);
     FString Directory;
     if (FParse::Param(FCommandLine::Get(), TEXT("MazeStartCapture")) &&
         FParse::Value(FCommandLine::Get(), TEXT("ReportExportPath="), Directory))
     {
         ADD_LATENT_AUTOMATION_COMMAND(FWaitForShadersToFinishCompilingInGame());
-        const FString Filename = Directory / TEXT("Start.png");
-        ADD_LATENT_AUTOMATION_COMMAND(FDelayedFunctionLatentCommand([Filename] {
-            FScreenshotRequest::RequestScreenshot(Filename, false, false);
-        }, 1.0f));
-        ADD_LATENT_AUTOMATION_COMMAND(FUntilCommand([] { return !FScreenshotRequest::IsScreenshotRequested(); },
-            [this] { FScreenshotRequest::Reset(); AddError(TEXT("Start capture timed out")); return true; }));
-        ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, Filename] {
-            TestTrue(TEXT("Saved start view"), IFileManager::Get().FileSize(*Filename) > 0);
+        APlayerController* Player = World ? World->GetFirstPlayerController() : nullptr;
+        if (!Player)
+        {
+            return false;
+        }
+        const FRotator Facing = Player->GetControlRotation();
+        auto Capture = [this](FString Filename) {
+            ADD_LATENT_AUTOMATION_COMMAND(FDelayedFunctionLatentCommand([Filename] {
+                FScreenshotRequest::RequestScreenshot(Filename, false, false);
+            }, 1.0f));
+            ADD_LATENT_AUTOMATION_COMMAND(FUntilCommand([] { return !FScreenshotRequest::IsScreenshotRequested(); },
+                [this] { FScreenshotRequest::Reset(); AddError(TEXT("Start capture timed out")); return true; }));
+            ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, Filename] {
+                TestTrue(TEXT("Saved start view"), IFileManager::Get().FileSize(*Filename) > 0);
+                return true;
+            }));
+        };
+        Capture(Directory / TEXT("Start.png"));
+        ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Player, Facing] {
+            Player->SetControlRotation(Facing + FRotator(0, 180, 0));
             return true;
         }));
+        Capture(Directory / TEXT("StartMarker.png"));
+        ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Player, Facing] {
+            Player->SetControlRotation(Facing);
+            return true;
+        }));
+        ADD_LATENT_AUTOMATION_COMMAND(FWaitForEngineFramesCommand(2));
     }
     return true;
 }

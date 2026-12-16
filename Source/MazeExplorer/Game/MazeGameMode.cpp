@@ -116,7 +116,7 @@ void AMazeGameMode::InitGame(const FString& MapName, const FString& Options, FSt
     }
 
     Maze = World->SpawnActor<AMazeActor>();
-    if (!Maze || !Maze->BuildMaze(Layout.Grid, Layout.Exit))
+    if (!Maze || !Maze->BuildMaze(Layout))
     {
         Fail(TEXT("Could not spawn or build the maze"));
         return;

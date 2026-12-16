@@ -8,7 +8,7 @@
 #include "Engine/CollisionProfile.h"
 #include "Engine/StaticMesh.h"
 #include "GameFramework/Pawn.h"
-#include "Generation/MazeGrid.h"
+#include "Generation/MazeGenerator.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "UObject/ConstructorHelpers.h"
 
@@ -55,6 +55,19 @@ FVector AMazeActor::CellCenterLocal(FIntPoint Cell)
 FVector AMazeActor::CellToWorld(FIntPoint Cell) const
 {
     return GetActorTransform().TransformPosition(CellCenterLocal(Cell));
+}
+
+bool AMazeActor::BuildMaze(const FMazeLayout& Layout)
+{
+    const FIntPoint Behind = Layout.Start - Layout.FirstDirection;
+    if (Layout.Grid.GetCell(Behind.X, Behind.Y) != EMazeCell::Wall || !BuildMaze(Layout.Grid, Layout.Exit))
+    {
+        return false;
+    }
+
+    // Face the approaching player without obscuring the initial view down the passage.
+    PlaceMarker(EMarker::Start, Layout.Start, Behind - Layout.Start);
+    return true;
 }
 
 bool AMazeActor::BuildMaze(const FMazeGrid& Grid, TOptional<FIntPoint> Exit)
@@ -138,13 +151,13 @@ bool AMazeActor::BuildMaze(const FMazeGrid& Grid, TOptional<FIntPoint> Exit)
     return true;
 }
 
-void AMazeActor::PlaceExit(FIntPoint Cell, FIntPoint Direction)
+UPointLightComponent* AMazeActor::PlaceMarker(EMarker Kind, FIntPoint Cell, FIntPoint Direction)
 {
     const FVector Center = CellCenterLocal(Cell) + FVector(0, 0, WallHeightCm * 0.5);
     const FVector Forward(Direction.X, Direction.Y, 0);
+    const bool bStart = Kind == EMarker::Start;
 
-    // A raised diamond frame and central tile, clear of the player's eye even at wall contact.
-    auto* Marker = NewObject<UInstancedStaticMeshComponent>(this, TEXT("ExitMarker"));
+    auto* Marker = NewObject<UInstancedStaticMeshComponent>(this, bStart ? TEXT("StartMarker") : TEXT("ExitMarker"));
     Marker->SetupAttachment(Walls);
     Marker->SetCollisionEnabled(ECollisionEnabled::NoCollision);
     Marker->SetCanEverAffectNavigation(false);
@@ -153,29 +166,52 @@ void AMazeActor::PlaceExit(FIntPoint Cell, FIntPoint Direction)
     Marker->SetMaterial(0, MarkerMaterial);
     Marker->SetVectorParameterValueOnMaterials(TEXT("Color"), FVector(0.055));
     Marker->SetRelativeLocationAndRotation(Center + Forward * (CellSizeCm * 0.5 - 4),
-        FRotator(0, Forward.Rotation().Yaw, 45));
-    Marker->AddInstance(FTransform(FQuat::Identity, FVector::ZeroVector, FVector(0.07, 0.27, 0.27)));
-    for (double Side : {-36.0, 36.0})
+        FRotator(0, Forward.Rotation().Yaw, bStart ? 0 : 45));
+    if (bStart)
     {
-        Marker->AddInstance(FTransform(FQuat::Identity, FVector(0, Side, 0), FVector(0.06, 0.08, 0.8)));
-        Marker->AddInstance(FTransform(FQuat::Identity, FVector(0, 0, Side), FVector(0.06, 0.64, 0.08)));
+        // House outline with a short doorway. Keep the two endpoints distinct even without colour.
+        // Extend each 8 cm beam until its upper corner meets the ridge.
+        const double Pitch = FMath::DegreesToRadians(40.0);
+        const double BeamLength = 2 * (22 + 4 * FMath::Sin(Pitch)) / FMath::Cos(Pitch);
+        for (double Side : {-1.0, 1.0})
+        {
+            Marker->AddInstance(FTransform(FRotator(0, 0, Side * 40), FVector(0, Side * 22, 21),
+                FVector(0.07, BeamLength / 100, 0.08)));
+            Marker->AddInstance(FTransform(FQuat::Identity, FVector(0, Side * 33, -13), FVector(0.06, 0.08, 0.49)));
+        }
+        Marker->AddInstance(FTransform(FQuat::Identity, FVector(0, 0, -37), FVector(0.07, 0.74, 0.08)));
+        Marker->AddInstance(FTransform(FQuat::Identity, FVector(0, 0, -20), FVector(0.06, 0.18, 0.26)));
+    }
+    else
+    {
+        Marker->AddInstance(FTransform(FQuat::Identity, FVector::ZeroVector, FVector(0.07, 0.27, 0.27)));
+        for (double Side : {-36.0, 36.0})
+        {
+            Marker->AddInstance(FTransform(FQuat::Identity, FVector(0, Side, 0), FVector(0.06, 0.08, 0.8)));
+            Marker->AddInstance(FTransform(FQuat::Identity, FVector(0, 0, Side), FVector(0.06, 0.64, 0.08)));
+        }
     }
     Marker->RegisterComponent();
 
-    ExitLight = NewObject<UPointLightComponent>(this, TEXT("ExitLight"));
-    ExitLight->SetupAttachment(Walls);
-    ExitLight->SetMobility(EComponentMobility::Movable);
-    ExitLight->SetRelativeLocation(Center);
-    ExitLight->SetCastShadows(false);
-    ExitLight->SetIntensityUnits(ELightUnits::Candelas);
-    ExitLight->SetIntensity(12.f);
-    ExitLight->SetLightColor(FLinearColor(0.02f, 0.24f, 1.f));
-    ExitLight->SetAttenuationRadius(CellSizeCm);
-    ExitLight->RegisterComponent();
+    auto* Light = NewObject<UPointLightComponent>(this, bStart ? TEXT("StartLight") : TEXT("ExitLight"));
+    Light->SetupAttachment(Walls);
+    Light->SetMobility(EComponentMobility::Movable);
+    Light->SetRelativeLocation(Center);
+    Light->SetCastShadows(false);
+    Light->SetIntensityUnits(ELightUnits::Candelas);
+    Light->SetIntensity(12.f);
+    Light->SetLightColor(bStart ? FLinearColor(1.f, 0.32f, 0.02f) : FLinearColor(0.02f, 0.24f, 1.f));
+    Light->SetAttenuationRadius(CellSizeCm);
+    Light->RegisterComponent();
+    return Light;
+}
 
+void AMazeActor::PlaceExit(FIntPoint Cell, FIntPoint Direction)
+{
+    ExitLight = PlaceMarker(EMarker::Exit, Cell, Direction);
     auto* Trigger = NewObject<UBoxComponent>(this, TEXT("ExitTrigger"));
     Trigger->SetupAttachment(Walls);
-    Trigger->SetRelativeLocation(Center);
+    Trigger->SetRelativeLocation(ExitLight->GetRelativeLocation());
     // Inset by slightly more than the capsule radius so the player must enter the cell.
     Trigger->InitBoxExtent(FVector(65, 65, 100));
     Trigger->SetCanEverAffectNavigation(false);
