@@ -10,13 +10,17 @@ int32 MazeGenerator::MakeRandomSeed()
 
 bool MazeGenerator::TryGenerate(int32 Width, int32 Height, int32 Seed, FMazeLayout& OutLayout)
 {
-    if (Width < 3 || Height < 3 || (Width < 5 && Height < 5))
+    constexpr int32 Border = 1;
+    constexpr int32 RoomStride = 2;
+    constexpr int32 SingleRoom = 2 * Border + 1;
+    constexpr int32 TwoRooms = SingleRoom + RoomStride;
+    if (Width < SingleRoom || Height < SingleRoom || (Width < TwoRooms && Height < TwoRooms))
     {
         return false;
     }
 
     FMazeLayout Layout;
-    Layout.Start = FIntPoint(1, 1);
+    Layout.Start = FIntPoint(Border, Border);
     FMazeGrid& Grid = Layout.Grid;
     if (!Grid.TryInitialize(Width, Height) || !Grid.TrySetCell(Layout.Start.X, Layout.Start.Y, EMazeCell::Open))
     {
@@ -37,8 +41,8 @@ bool MazeGenerator::TryGenerate(int32 Width, int32 Height, int32 Seed, FMazeLayo
         for (const FIntPoint Direction : Directions)
         {
             // Only rooms are two steps away. A solid room has never been visited.
-            const FIntPoint Next = Room + Direction * 2;
-            if (Next.X > 0 && Next.X < Width - 1 && Next.Y > 0 && Next.Y < Height - 1
+            const FIntPoint Next = Room + Direction * RoomStride;
+            if (Next.X >= Border && Next.X < Width - Border && Next.Y >= Border && Next.Y < Height - Border
                 && Grid.GetCell(Next.X, Next.Y) == EMazeCell::Wall)
             {
                 Choices[Count++] = Direction;

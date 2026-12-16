@@ -45,6 +45,18 @@ bool FMazeLaunchOptionsTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("Random, quiet defaults"), !Defaults.Seed && !Defaults.bPreview &&
         !Defaults.bInvalidSeed && !Defaults.bInvalidSize);
 
+    FMazeGenerationSettings Settings;
+    Settings.Size = 27;
+    Settings.bRandomSeed = false;
+    Settings.Seed = 42;
+    const auto Configured = Settings.Resolve(Defaults);
+    TestTrue(TEXT("Class defaults apply without overrides"), Configured.Size == 27 && Configured.Seed == 42);
+    const auto Replay = Settings.Resolve(FMazeLaunchOptions::Parse(TEXT("-MazeSize=5 -MazeSeed=0")));
+    TestTrue(TEXT("Explicit size and zero seed win"), Replay.Size == 5 && Replay.Seed == 0);
+    FMazeLaunchOptions Cleared;
+    Cleared.bOverrideSeed = true;
+    TestTrue(TEXT("Clearing the PIE seed forces random"), !Settings.Resolve(Cleared).Seed);
+
     const auto Small = FMazeLaunchOptions::Parse(TEXT("-MazeSize=5 -MazeSeed=-2147483648 -MazePreview"));
     TestTrue(TEXT("Minimums with preview"), Small.Size == 5 && Small.Seed && *Small.Seed == MIN_int32 && Small.bPreview);
     const auto Large = FMazeLaunchOptions::Parse(TEXT("-mazesize=101 -mazeseed=2147483647"));
@@ -90,6 +102,10 @@ static void CheckMazeWorld(FAutomationTestBase& Test, UWorld* World)
     AActor* Start = Starts[0];
     Test.TestTrue(TEXT("Repeat lookup reuses the start"), Mode->FindPlayerStart(Player) == Start);
     AMazeActor* Maze = CastChecked<AMazeActor>(Mazes[0]);
+    Test.TestTrue(TEXT("Blueprint access to the active maze and layout"), Mode->Maze == Maze &&
+        Maze->IsA(Mode->MazeActorClass) && !Maze->bCompleted && Mode->IsOpenCell(Mode->GetStartCell()) &&
+        Mode->IsOpenCell(Mode->GetExitCell()) && Mode->IsOpenCell(Mode->GetStartCell() + Mode->GetFirstDirection()) &&
+        !Mode->IsOpenCell({-1, 0}));
     auto* Trigger = Maze->FindComponentByClass<UBoxComponent>();
     auto* Light = FindObjectFast<UPointLightComponent>(Maze, TEXT("ExitLight"));
     auto* Diamond = FindObjectFast<UInstancedStaticMeshComponent>(Maze, TEXT("ExitMarker"));
@@ -103,14 +119,15 @@ static void CheckMazeWorld(FAutomationTestBase& Test, UWorld* World)
     Test.TestTrue(TEXT("Visible nonblocking marker"), Diamond->IsVisible() && Diamond->GetInstanceCount() > 0
         && !Diamond->IsCollisionEnabled() && Diamond->GetMaterial(0) != nullptr);
     Test.TestTrue(TEXT("Light and marker in trigger cell"), Light->GetComponentLocation().Equals(Trigger->GetComponentLocation())
-        && FVector::Dist(Diamond->GetComponentLocation(), Trigger->GetComponentLocation()) < AMazeActor::CellSizeCm * 0.5);
+        && FVector::Dist(Diamond->GetComponentLocation(), Trigger->GetComponentLocation()) < Maze->Geometry.CellSizeCm * 0.5);
     auto* Walls = Cast<UInstancedStaticMeshComponent>(Maze->GetRootComponent());
     auto* FloorMesh = Cast<UStaticMeshComponent>(Maze->GetDefaultSubobjectByName(TEXT("Floor")));
     if (!Test.TestNotNull(TEXT("Wall batch"), Walls) || !Test.TestNotNull(TEXT("Floor"), FloorMesh))
     {
         return;
     }
-    const int32 Size = FMazeLaunchOptions::ForWorld(*World).Size;
+    const int32 Size = Mode->Generation.Resolve(FMazeLaunchOptions::ForWorld(*World)).Size;
+    Test.TestEqual(TEXT("Active grid size"), Mode->GetMazeSize(), Size);
     const int32 Rooms = FMath::Square((Size - 1) / 2);
     Test.TestEqual(TEXT("Grid minus rooms and connecting passages"), Walls->GetInstanceCount(),
         Size * Size - (2 * Rooms - 1));
@@ -123,7 +140,7 @@ static void CheckMazeWorld(FAutomationTestBase& Test, UWorld* World)
         {
             return;
         }
-        const FVector Cell = Transform.GetLocation() / AMazeActor::CellSizeCm;
+        const FVector Cell = Transform.GetLocation() / Maze->Geometry.CellSizeCm;
         const int32 X = FMath::FloorToInt(Cell.X);
         const int32 Y = FMath::FloorToInt(Cell.Y);
         if (!Test.TestTrue(TEXT("Wall inside grid"), X >= 0 && X < Size && Y >= 0 && Y < Size))
@@ -142,10 +159,10 @@ static void CheckMazeWorld(FAutomationTestBase& Test, UWorld* World)
     {
         return;
     }
-    const FVector Center = Floor + FVector(0, 0, AMazeActor::WallHeightCm * 0.5);
+    const FVector Center = Floor + FVector(0, 0, Maze->Geometry.WallHeightCm * 0.5);
     const FLinearColor Amber = StartLight->GetLightColor();
     Test.TestTrue(TEXT("Nonblocking house behind spawn"), House->IsVisible() && House->GetInstanceCount() > 0
-        && !House->IsCollisionEnabled() && House->GetComponentLocation().Equals(Center - Forward * 96, 0.1));
+        && !House->IsCollisionEnabled() && House->GetComponentLocation().Equals(Center - Forward * (Maze->Geometry.CellSizeCm * 0.5 - Maze->Markers.WallOffsetCm), 0.1));
     Test.TestTrue(TEXT("Amber light at start"), StartLight->GetComponentLocation().Equals(Center)
         && StartLight->IsVisible() && StartLight->Intensity > 0 && Amber.R > Amber.G && Amber.G > Amber.B);
     const bool bAlongX = Forward.Equals(FVector::ForwardVector);
@@ -168,7 +185,7 @@ static void CheckMazeWorld(FAutomationTestBase& Test, UWorld* World)
     Player->GetPlayerViewPoint(Eye, View);
     Test.TestTrue(TEXT("Player looks along passage from inside the cell"),
         View.Vector().Equals(Forward, 0.001) && FVector::Dist2D(Eye, Floor) < 1 &&
-        Eye.Z > Floor.Z && Eye.Z < Floor.Z + AMazeActor::WallHeightCm);
+        Eye.Z > Floor.Z && Eye.Z < Floor.Z + Maze->Geometry.WallHeightCm);
     Test.AddInfo(FString::Printf(TEXT("%s mazes=%d starts=%d walls=%d layoutCRC=%08X start=%s pawn=%s eye=%s yaw=%.1f"),
         *World->GetName(), Mazes.Num(), Starts.Num(), Walls->GetInstanceCount(),
         FCrc::MemCrc32(Occupied.GetData(), Occupied.Num()), *Marker.ToString(), *Pawn.ToString(),
@@ -278,7 +295,8 @@ bool FMazeLaunchTest::RunTest(const FString& Parameters)
             }, [this] { AddError(TEXT("CSV capture timed out")); return true; }, 60.0f));
         };
         Profile(TEXT("Spawn"), Start);
-        Profile(TEXT("Interior"), Start + FVector(12, 14, 0) * AMazeActor::CellSizeCm);
+        const auto* Maze = World->GetAuthGameMode<AMazeGameMode>()->Maze.Get();
+        Profile(TEXT("Interior"), Start + FVector(12, 14, 0) * Maze->Geometry.CellSizeCm);
         ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Character, Start] {
             Character->SetActorLocation(Start, false, nullptr, ETeleportType::TeleportPhysics);
             return true;

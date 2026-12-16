@@ -4,6 +4,8 @@
 
 Use the **Maze Size** and **Seed** sliders beside Play in the Level Editor, or type exact numbers in the adjacent fields. Size defaults to 31 and ranges from 5 to 101 cells. Seed accepts any signed 32-bit integer, including zero. Clear the seed field to return to **Random**.
 
+**Default** uses the generation settings on [BP_MazeGameMode](../Content/Blueprints/BP_MazeGameMode.uasset). Editing a field overrides that setting for Play In Editor. Clearing a fixed seed selects random generation even if the Blueprint uses a fixed seed. Click **Use class defaults** to clear session overrides.
+
 The controls start with the editor's command-line values if supplied. Changes apply on the next Play In Editor run and last until you close the editor. Standalone and packaged games use their own launch options.
 
 ## Command line
@@ -24,7 +26,7 @@ Look for `LogMazeGame` in the console or the project log under `Saved/Logs`. The
 | `-MazePreview` | Off | Writes one ASCII row per log line after the start is ready. Leaves the game view unchanged. |
 | `-MazeDX12Map` | Off | Opens the [minimap](../README.md#direct3d-12-minimap) on launch. Press M to toggle it. Requires Windows and Direct3D 12. |
 
-Use `=` with no spaces for numeric options. Names are case-insensitive. The last occurrence of each numeric option wins. A missing or invalid value logs a warning and restores that option's default. Omit the switch entirely to use its default without a warning.
+Use `=` with no spaces for numeric options. Names are case-insensitive. The last occurrence of each numeric option wins. An invalid size falls back to the class size. An invalid seed requests a random seed. Both log a warning. Omit the switch entirely to use its default without a warning.
 
 The command above prints these rows after the `MazePreview` prefix. The upper left is (0,0), X increases right and Y increases down. `#` marks a wall, `.` an open cell and `S` the player start.
 

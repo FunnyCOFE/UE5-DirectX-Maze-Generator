@@ -1,8 +1,9 @@
 #include "Rendering/MazeMapHUD.h"
 
 #include "Async/Async.h"
-#include "Components/InputComponent.h"
 #include "Engine/Canvas.h"
+#include "InputMappingContext.h"
+#include "Player/MazeCharacter.h"
 #include "Engine/Texture2D.h"
 #include "Engine/World.h"
 #include "Game/MazeGameMode.h"
@@ -25,9 +26,7 @@ void AMazeMapHUD::BeginPlay()
     {
         return;
     }
-    EnableInput(PlayerOwner);
-    InputComponent->BindKey(EKeys::M, IE_Pressed, this, &AMazeMapHUD::ToggleMap);
-    if (FParse::Param(FCommandLine::Get(), TEXT("MazeDX12Map")))
+    if (MapSettings.bShowOnStart || FParse::Param(FCommandLine::Get(), TEXT("MazeDX12Map")))
     {
         ToggleMap();
     }
@@ -75,10 +74,18 @@ void AMazeMapHUD::ToggleMap()
             }
         }
         TRefCountPtr<ID3D12Device> Device(GetID3D12DynamicRHI()->RHIGetDevice(0));
-        Pending = Async(EAsyncExecution::ThreadPool, [Device, Size = Side, Cells = MoveTemp(Cells)]
+        auto ToColor = [](FColor Color)
+        {
+            constexpr float MaxChannel = 255.f;
+            return MazeMapD3D12::Color{Color.R / MaxChannel, Color.G / MaxChannel, Color.B / MaxChannel, 1.f};
+        };
+        const MazeMapD3D12::Palette Colors{ToColor(MapSettings.BackgroundColor), ToColor(MapSettings.PassageColor),
+            ToColor(MapSettings.StartColor), ToColor(MapSettings.ExitColor), ToColor(MapSettings.DiamondColor),
+            MapSettings.DiamondRadius};
+        Pending = Async(EAsyncExecution::ThreadPool, [Device, Size = Side, Colors, Cells = MoveTemp(Cells)]
         {
             std::vector<uint8> Pixels;
-            const long Result = MazeMapD3D12::Render(Device.GetReference(), Size, Cells, Pixels);
+            const long Result = MazeMapD3D12::Render(Device.GetReference(), Size, Cells, Colors, Pixels);
             if (FAILED(Result))
             {
                 UE_LOG(LogMazeMap, Warning, TEXT("D3D12 map failed (HRESULT 0x%08x)"), uint32(Result));
@@ -122,32 +129,60 @@ void AMazeMapHUD::DrawHUD()
         return;
     }
 
-    const float Size = FMath::RoundToFloat(FMath::Min(Canvas->SizeX, Canvas->SizeY) * 0.36f);
-    const float Left = Canvas->SizeX - Size - 20;
-    constexpr float Top = 42;
-    const FLinearColor Ink(0.003f, 0.007f, 0.014f);
-    const FLinearColor Mint(0.25f, 0.94f, 0.85f);
-    DrawRect(Ink, Left - 4, Top - 26, Size + 8, Size + 30);
-    DrawRect(Mint, Left - 4, Top - 26, 3, 22);
-    DrawText(FString::Printf(TEXT("DX12    /    %d x %d"), Side, Side), Mint, Left + 6, Top - 22);
-    if (Size > 160)
+    const auto* Mode = GetWorld()->GetAuthGameMode<AMazeGameMode>();
+    if (!Mode || !Mode->Maze)
     {
-        DrawText(TEXT("[M]"), Mint, Left + Size - 22, Top - 22);
+        return;
+    }
+    const FMazeMapSettings& Style = MapSettings;
+    const float Size = FMath::RoundToFloat(FMath::Min(Canvas->SizeX, Canvas->SizeY) * Style.ScreenFraction);
+    const float Left = Canvas->SizeX - Size - Style.RightMargin;
+    const float Top = Style.TopMargin;
+    constexpr float HeaderHeight = 26;
+    constexpr float AccentWidth = 3;
+    constexpr float TextInset = 6;
+    const float HeaderTop = Top - HeaderHeight;
+    const float TextTop = HeaderTop + Style.Border;
+    DrawRect(Style.FrameColor, Left - Style.Border, HeaderTop,
+        Size + 2 * Style.Border, Size + HeaderHeight + Style.Border);
+    DrawRect(Style.TextColor, Left - Style.Border, HeaderTop, AccentWidth, HeaderHeight - Style.Border);
+    DrawText(FString::Printf(TEXT("DX12    /    %d x %d"), Side, Side), Style.TextColor, Left + TextInset, TextTop);
+    if (Size > Style.MinHintSize)
+    {
+        const auto* Character = Cast<AMazeCharacter>(PlayerOwner->GetPawn());
+        if (Character && Character->InputContext)
+        {
+            for (const auto& Mapping : Character->InputContext->GetMappings())
+            {
+                if (Mapping.Action == Character->ToggleMapAction)
+                {
+                    const FString Hint = FString::Printf(TEXT("[%s]"), *Mapping.Key.GetDisplayName().ToString());
+                    float Width, Height;
+                    GetTextSize(Hint, Width, Height);
+                    DrawText(Hint, Style.TextColor, Left + Size - Width - TextInset, TextTop);
+                    break;
+                }
+            }
+        }
     }
     DrawTextureSimple(MapTexture, Left, Top, Size / MazeMapD3D12::Resolution);
 
-    // The game spawns the maze at the world origin, with +X right and +Y down on the map.
-    const FVector Position = PlayerOwner->GetPawn()->GetActorLocation();
-    const FVector2D Center = FVector2D(Left, Top) + FVector2D(Position) * (Size / (Side * AMazeActor::CellSizeCm));
-    const FVector2D Forward = FVector2D(1, 0).GetRotated(PlayerOwner->GetControlRotation().Yaw);
+    const FTransform Transform = Mode->Maze->GetActorTransform();
+    const FVector Position = Transform.InverseTransformPosition(PlayerOwner->GetPawn()->GetActorLocation());
+    const double PixelsPerCm = Size / (Side * Mode->Maze->Geometry.CellSizeCm);
+    const FVector2D Center = FVector2D(Left, Top) + FVector2D(Position) * PixelsPerCm;
+    const double Yaw = PlayerOwner->GetControlRotation().Yaw - Transform.Rotator().Yaw;
+    const FVector2D Forward = FVector2D(1, 0).GetRotated(Yaw);
     const FVector2D Right(-Forward.Y, Forward.X);
-    const FVector2D Tip = Center + Forward * 6;
-    for (float Width : {5.f, 2.5f})
+    const FVector2D Tip = Center + Forward * Style.ArrowLength;
+    auto DrawArrow = [&](FLinearColor Color, float Width)
     {
         for (float Sign : {-1.f, 1.f})
         {
-            const FVector2D Wing = Center - Forward * 4 + Right * (5 * Sign);
-            DrawLine(Tip.X, Tip.Y, Wing.X, Wing.Y, Width > 3 ? Ink : FLinearColor::White, Width);
+            const FVector2D Wing = Center - Forward * Style.ArrowRearOffset + Right * (Style.ArrowHalfWidth * Sign);
+            DrawLine(Tip.X, Tip.Y, Wing.X, Wing.Y, Color, Width);
         }
-    }
+    };
+    DrawArrow(Style.FrameColor, Style.ArrowOutlineWidth);
+    DrawArrow(Style.ArrowColor, Style.ArrowWidth);
 }

@@ -16,7 +16,15 @@ namespace MazeMapD3D12
         Tile Kind;
     };
 
+    // Display-space RGBA values. Only plain data crosses to the render worker.
+    struct Color { float R, G, B, A; };
+    struct Palette
+    {
+        Color Background, Passage, Start, Exit, Diamond;
+        float DiamondRadius;
+    };
+
     // Blocks the calling worker until the GPU copy completes. Returns an HRESULT.
     long Render(ID3D12Device* Device, unsigned Side, const std::vector<Instance>& Cells,
-        std::vector<uint8_t>& RGBA);
+        const Palette& Colors, std::vector<uint8_t>& RGBA);
 }

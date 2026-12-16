@@ -6,6 +6,7 @@
 #include "Widgets/Input/SEditableTextBox.h"
 #include "Widgets/Input/SNumericEntryBox.h"
 #include "Widgets/Input/SSlider.h"
+#include "Widgets/Input/SButton.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/Text/STextBlock.h"
@@ -18,6 +19,7 @@ static void AddMazeControls(FToolMenuSection& Section)
     const auto SetSize = [&Options](int32 Size)
     {
         Options.Size = FMath::Clamp(Size, FMazeLaunchOptions::MinSize, FMazeLaunchOptions::MaxSize);
+        Options.bOverrideSize = true;
         Options.bInvalidSize = false;
     };
     const TSharedRef<SWidget> Controls =
@@ -42,10 +44,13 @@ static void AddMazeControls(FToolMenuSection& Section)
         + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(4, 0)
         [
             SNew(SNumericEntryBox<int32>)
-            .MinDesiredValueWidth(32)
+            .MinDesiredValueWidth(54)
+            .UndeterminedString(LOCTEXT("ClassSize", "Default"))
             .MinValue(FMazeLaunchOptions::MinSize)
             .MaxValue(FMazeLaunchOptions::MaxSize)
-            .Value_Lambda([&Options] { return TOptional<int32>(Options.Size); })
+            .Value_Lambda([&Options] {
+                return Options.bOverrideSize ? TOptional<int32>(Options.Size) : TOptional<int32>();
+            })
             .OnValueCommitted_Lambda([SetSize](int32 Size, ETextCommit::Type) { SetSize(Size); })
         ]
         + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(10, 0, 5, 0)
@@ -68,6 +73,7 @@ static void AddMazeControls(FToolMenuSection& Section)
                     if (!Options.Seed)
                     {
                         Options.Seed = 0;
+                        Options.bOverrideSeed = true;
                         Options.bInvalidSeed = false;
                     }
                 })
@@ -76,6 +82,7 @@ static void AddMazeControls(FToolMenuSection& Section)
                     // The upper endpoint rounds up to 2^31 in Slate's float slider.
                     Options.Seed = static_cast<int32>(FMath::Clamp<int64>(FMath::RoundToInt64(Value),
                         FMazeLaunchOptions::MinSeed, FMazeLaunchOptions::MaxSeed));
+                    Options.bOverrideSeed = true;
                     Options.bInvalidSeed = false;
                 })
             ]
@@ -86,7 +93,9 @@ static void AddMazeControls(FToolMenuSection& Section)
             [
                 SNew(SEditableTextBox)
                 .ToolTipText(LOCTEXT("SeedTip", "Replay a layout with the same size and seed. Clear for a new seed on each Play In Editor session."))
-                .HintText(LOCTEXT("Random", "Random"))
+                .HintText_Lambda([&Options] {
+                    return Options.bOverrideSeed ? LOCTEXT("Random", "Random") : LOCTEXT("ClassSeed", "Default");
+                })
                 .SelectAllTextWhenFocused(true)
                 .RevertTextOnEscape(true)
                 .Text_Lambda([&Options]
@@ -105,9 +114,20 @@ static void AddMazeControls(FToolMenuSection& Section)
                 .OnTextCommitted_Lambda([&Options](const FText& Text, ETextCommit::Type)
                 {
                     Options.Seed = FMazeLaunchOptions::ParseInteger(Text.ToString());
+                    Options.bOverrideSeed = true;
                     Options.bInvalidSeed = false;
                 })
             ]
+        ]
+        + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(4, 0)
+        [
+            SNew(SButton)
+            .Text(LOCTEXT("ResetMaze", "Use class defaults"))
+            .OnClicked_Lambda([&Options]
+            {
+                Options = FMazeLaunchOptions{};
+                return FReply::Handled();
+            })
         ];
     Section.AddEntry(FToolMenuEntry::InitWidget("MazeParameters", Controls, LOCTEXT("Parameters", "Maze Parameters")));
 }

@@ -20,12 +20,14 @@ int main()
         return 1;
     }
 
+    const Palette Colors{{0.035f, 0.075f, 0.12f, 1}, {0.35f, 0.72f, 0.76f, 1},
+        {1, 0.65f, 0.16f, 1}, {0.04f, 0.37f, 1, 1}, {0.90f, 1, 1, 1}, 0.46f};
     for (unsigned Side : {5u, 31u, 101u})
     {
         const float End = float(Side - 2);
         std::vector<uint8_t> Pixels;
         const HRESULT Result = Render(Device.Get(), Side,
-            {{1, 1, Tile::Start}, {2, 1, Tile::Passage}, {End, End, Tile::Exit}}, Pixels);
+            {{1, 1, Tile::Start}, {2, 1, Tile::Passage}, {End, End, Tile::Exit}}, Colors, Pixels);
         if (FAILED(Result) || Pixels.size() != Resolution * Resolution * 4)
         {
             std::printf("Render failed at %u (0x%08lx)\n", Side, Result);

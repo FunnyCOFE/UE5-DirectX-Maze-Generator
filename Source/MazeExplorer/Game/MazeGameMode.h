@@ -5,6 +5,7 @@
 #include "MazeGameMode.generated.h"
 
 class APlayerStart;
+class AMazeActor;
 
 struct FMazeLaunchOptions
 {
@@ -16,6 +17,8 @@ struct FMazeLaunchOptions
 
     int32 Size = DefaultSize;
     TOptional<int32> Seed;
+    bool bOverrideSize = false;
+    bool bOverrideSeed = false;
     bool bPreview = false;
     bool bInvalidSize = false;
     bool bInvalidSeed = false;
@@ -29,6 +32,29 @@ struct FMazeLaunchOptions
 #endif
 };
 
+USTRUCT(BlueprintType)
+struct FMazeGenerationSettings
+{
+    GENERATED_BODY()
+
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Generation", meta = (ClampMin="5", ClampMax="101"))
+    int32 Size = FMazeLaunchOptions::DefaultSize;
+
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Generation")
+    bool bRandomSeed = true;
+
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Generation", meta = (EditCondition="!bRandomSeed"))
+    int32 Seed = 0;
+
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Generation")
+    bool bPreview = false;
+
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Generation", meta = (ClampMin="1"))
+    double SpawnHeightCm = 100.0;
+
+    FMazeLaunchOptions Resolve(FMazeLaunchOptions Options) const;
+};
+
 UCLASS()
 class MAZEEXPLORER_API AMazeGameMode : public AGameModeBase
 {
@@ -36,6 +62,34 @@ class MAZEEXPLORER_API AMazeGameMode : public AGameModeBase
 
 public:
     AMazeGameMode();
+
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Maze")
+    FMazeGenerationSettings Generation;
+
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Maze", meta = (NoClear))
+    TSubclassOf<AMazeActor> MazeActorClass;
+
+    UPROPERTY(Transient, BlueprintReadOnly, Category = "Maze")
+    TObjectPtr<AMazeActor> Maze;
+
+    UPROPERTY(Transient, BlueprintReadOnly, Category = "Maze")
+    int32 ActiveSeed = 0;
+
+    UFUNCTION(BlueprintPure, Category = "Maze")
+    int32 GetMazeSize() const { return Layout.Grid.GetWidth(); }
+
+    UFUNCTION(BlueprintPure, Category = "Maze")
+    FIntPoint GetStartCell() const { return Layout.Start; }
+
+    UFUNCTION(BlueprintPure, Category = "Maze")
+    FIntPoint GetExitCell() const { return Layout.Exit; }
+
+    UFUNCTION(BlueprintPure, Category = "Maze")
+    FIntPoint GetFirstDirection() const { return Layout.FirstDirection; }
+
+    UFUNCTION(BlueprintPure, Category = "Maze")
+    bool IsOpenCell(FIntPoint Cell) const { return Layout.Grid.GetCell(Cell.X, Cell.Y) == EMazeCell::Open; }
+
     const FMazeLayout& GetLayout() const { return Layout; }
 
     virtual void InitGame(const FString& MapName, const FString& Options, FString& ErrorMessage) override;

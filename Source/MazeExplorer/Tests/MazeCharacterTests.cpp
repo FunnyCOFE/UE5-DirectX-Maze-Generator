@@ -151,7 +151,7 @@ bool FMazeMovementTest::RunTest(const FString& Parameters)
     auto* Input = CastChecked<UEnhancedPlayerInput>(Player->PlayerInput);
     auto CheckMappings = [this, Input](int32 Expected)
     {
-        for (const FKey& Key : {EKeys::W, EKeys::S, EKeys::A, EKeys::D, EKeys::Mouse2D})
+        for (const FKey& Key : {EKeys::W, EKeys::S, EKeys::A, EKeys::D, EKeys::M, EKeys::Mouse2D})
         {
             int32 Count = 0;
             for (const auto& Mapping : Input->GetEnhancedActionMappingsView())
@@ -160,7 +160,7 @@ bool FMazeMovementTest::RunTest(const FString& Parameters)
             }
             TestEqual(Key.ToString() + TEXT(" mapping count"), Count, Expected);
         }
-        AddInfo(FString::Printf(TEXT("Checked W, S, A, D and Mouse2D for %d mapping(s) each"), Expected));
+        AddInfo(FString::Printf(TEXT("Checked W, S, A, D, M and Mouse2D for %d mapping(s) each"), Expected));
     };
     const FRotator Start = Player->GetControlRotation();
     const FVector Origin = Character->GetActorLocation();
@@ -264,7 +264,7 @@ bool FMazeMovementTest::RunTest(const FString& Parameters)
 // Check the capsule footprint against the grid independently of the physics scene.
 static bool IsClearOfMazeWalls(const FMazeGrid& Grid, FVector Position, double Radius)
 {
-    constexpr double Size = AMazeActor::CellSizeCm;
+    const double Size = FMazeGeometrySettings{}.CellSizeCm;
     const int32 X = FMath::FloorToInt(Position.X / Size);
     const int32 Y = FMath::FloorToInt(Position.Y / Size);
     for (int32 Row = Y - 1; Row <= Y + 1; ++Row)
@@ -406,6 +406,7 @@ bool FMazeCollisionTest::RunTest(const FString& Parameters)
             const FLinearColor Color = Light->GetLightColor();
             TestTrue(Label + TEXT(" visible"), Light->IsVisible() && Light->Intensity > 0);
             TestTrue(Label + TEXT(" light"), bReached ? Color.G > Color.B : Color.B > Color.G);
+            TestEqual(Label + TEXT(" completion flag"), Maze->bCompleted, bReached);
             TestEqual(Label + TEXT(" trigger armed"), Trigger->IsCollisionEnabled(), !bReached);
             AddInfo(Label + TEXT(" ") + Color.ToString());
             return true;

@@ -43,16 +43,32 @@ FMazeLaunchOptions FMazeLaunchOptions::Parse(const TCHAR* CommandLine)
         if (Key.Equals(TEXT("-MazeSize"), ESearchCase::IgnoreCase))
         {
             const TOptional<int32> Size = ParseInteger(Value);
+            Result.bOverrideSize = true;
             Result.bInvalidSize = !Size || *Size < MinSize || *Size > MaxSize;
             Result.Size = Result.bInvalidSize ? DefaultSize : *Size;
         }
         else if (Key.Equals(TEXT("-MazeSeed"), ESearchCase::IgnoreCase))
         {
             Result.Seed = ParseInteger(Value);
+            Result.bOverrideSeed = true;
             Result.bInvalidSeed = !Result.Seed;
         }
     }
     return Result;
+}
+
+FMazeLaunchOptions FMazeGenerationSettings::Resolve(FMazeLaunchOptions Options) const
+{
+    if (!Options.bOverrideSize || Options.bInvalidSize)
+    {
+        Options.Size = FMath::Clamp(Size, FMazeLaunchOptions::MinSize, FMazeLaunchOptions::MaxSize);
+    }
+    if (!Options.bOverrideSeed && !bRandomSeed)
+    {
+        Options.Seed = Seed;
+    }
+    Options.bPreview |= bPreview;
+    return Options;
 }
 
 #if WITH_EDITOR
@@ -94,6 +110,7 @@ static void LogMazePreview(const FMazeLayout& Layout)
 AMazeGameMode::AMazeGameMode()
 {
     DefaultPawnClass = AMazeCharacter::StaticClass();
+    MazeActorClass = AMazeActor::StaticClass();
     HUDClass = AMazeMapHUD::StaticClass();
 }
 
@@ -107,24 +124,25 @@ void AMazeGameMode::InitGame(const FString& MapName, const FString& Options, FSt
 
     // InitGame runs once per world, before login and the first start lookup.
     UWorld* World = GetWorld();
-    const FMazeLaunchOptions Launch = FMazeLaunchOptions::ForWorld(*World);
+    const FMazeLaunchOptions Launch = Generation.Resolve(FMazeLaunchOptions::ForWorld(*World));
     if (Launch.bInvalidSize)
     {
         UE_LOG(LogMazeGame, Warning, TEXT("Invalid -MazeSize (expected %d..%d), using %d"),
-            Launch.MinSize, Launch.MaxSize, Launch.DefaultSize);
+            Launch.MinSize, Launch.MaxSize, Launch.Size);
     }
     if (Launch.bInvalidSeed)
     {
         UE_LOG(LogMazeGame, Warning, TEXT("Invalid -MazeSeed (expected signed int32), using a random seed"));
     }
-    const int32 Seed = Launch.Seed ? *Launch.Seed : MazeGenerator::MakeRandomSeed();
+    ActiveSeed = Launch.Seed ? *Launch.Seed : MazeGenerator::MakeRandomSeed();
+    const int32 Seed = ActiveSeed;
     UE_LOG(LogMazeGame, Display, TEXT("Generating maze in %s, seed=%d size=%d"), *MapName, Seed, Launch.Size);
-    AMazeActor* Maze = nullptr;
     auto Fail = [&](const TCHAR* Reason)
     {
         if (Maze)
         {
             Maze->Destroy();
+            Maze = nullptr;
         }
         ErrorMessage = FString::Printf(TEXT("Maze initialization failed (seed=%d): %s"), Seed, Reason);
         UE_LOG(LogMazeGame, Error, TEXT("%s"), *ErrorMessage);
@@ -138,7 +156,7 @@ void AMazeGameMode::InitGame(const FString& MapName, const FString& Options, FSt
     }
 
     const double BuildStart = FPlatformTime::Seconds();
-    Maze = World->SpawnActor<AMazeActor>();
+    Maze = World->SpawnActor<AMazeActor>(MazeActorClass);
     if (!Maze || !Maze->BuildMaze(Layout))
     {
         Fail(TEXT("Could not spawn or build the maze"));
@@ -171,7 +189,7 @@ void AMazeGameMode::InitGame(const FString& MapName, const FString& Options, FSt
     const FVector Floor = Maze->CellToWorld(Layout.Start);
     const FRotator Facing = (Maze->CellToWorld(Next) - Floor).Rotation();
     // Clear both the start marker and the character capsule, then settle by gravity.
-    MazeStart = World->SpawnActor<APlayerStart>(Floor + FVector(0, 0, 100), Facing);
+    MazeStart = World->SpawnActor<APlayerStart>(Floor + FVector(0, 0, Generation.SpawnHeightCm), Facing);
     if (!MazeStart)
     {
         Fail(TEXT("Could not spawn the player start"));

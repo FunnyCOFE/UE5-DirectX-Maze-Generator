@@ -13,6 +13,8 @@
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Materials/Material.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Components/BoxComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "Generation/MazeGenerator.h"
 #include "HAL/FileManager.h"
@@ -31,10 +33,10 @@ static bool QueueOverhead(FAutomationTestBase& Test, AMazeActor* Maze, UInstance
 {
     UWorld* World = Maze->GetWorld();
     const int32 WallCount = Walls->GetInstanceCount();
-    const float Width = (Grid.GetWidth() + 2) * AMazeActor::CellSizeCm;
+    const float Width = (Grid.GetWidth() + 2) * Maze->Geometry.CellSizeCm;
     const float Aspect = float(Grid.GetWidth() + 2) / (Grid.GetHeight() + 2);
     const FVector Center = Maze->GetActorLocation() +
-        FVector(Grid.GetWidth(), Grid.GetHeight(), 0) * (AMazeActor::CellSizeCm * 0.5);
+        FVector(Grid.GetWidth(), Grid.GetHeight(), 0) * (Maze->Geometry.CellSizeCm * 0.5);
     APlayerController* Player = World->GetFirstPlayerController();
     if (!Test.TestNotNull(TEXT("Local player"), Player))
     {
@@ -194,6 +196,52 @@ bool FMazeWallsTest::RunTest(const FString& Parameters)
     return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMazeSettingsTest, "MazeExplorer.Rendering.Settings",
+    EAutomationTestFlags::ClientContext | EAutomationTestFlags::ProductFilter)
+
+bool FMazeSettingsTest::RunTest(const FString& Parameters)
+{
+    UWorld* World = GEngine->GetCurrentPlayWorld();
+    FMazeLayout Layout;
+    if (!World || !TestTrue(TEXT("Generate small maze"), MazeGenerator::TryGenerate(5, 5, 0, Layout)))
+    {
+        return false;
+    }
+    const FVector Origin(-5000, -5000, 0);
+    auto* Maze = World->SpawnActor<AMazeActor>(Origin, FRotator::ZeroRotator);
+    if (!TestNotNull(TEXT("Settings fixture"), Maze)) { return false; }
+    ON_SCOPE_EXIT { Maze->Destroy(); };
+    Maze->Geometry.CellSizeCm = 240;
+    Maze->Geometry.WallHeightCm = 600;
+    Maze->Geometry.SlabThicknessCm = 30;
+    Maze->Lighting.IntensityCd = 14;
+    Maze->Lighting.FixtureWidthCm = 72;
+    Maze->Lighting.SpacingRadiusCells = 0;
+    Maze->Markers.TriggerInsetCm = 40;
+    if (!TestTrue(TEXT("Build with non-default settings"), Maze->BuildMaze(Layout))) { return false; }
+
+    TestEqual(TEXT("Scaled cell center"), Maze->CellToWorld({1, 1}), Origin + FVector(360, 360, 0));
+    auto* Walls = CastChecked<UInstancedStaticMeshComponent>(Maze->GetRootComponent());
+    const FBox Bounds = Walls->CalcBounds(Walls->GetComponentTransform()).GetBox();
+    TestEqual(TEXT("Scaled wall bounds"), Bounds.Max, Origin + FVector(1200, 1200, 600));
+    auto* Floor = CastChecked<UStaticMeshComponent>(Maze->GetDefaultSubobjectByName(TEXT("Floor")));
+    TestEqual(TEXT("Custom slab depth"), Floor->CalcBounds(Floor->GetComponentTransform()).GetBox().Min.Z, -30.0);
+    auto* Surface = CastChecked<UMaterialInstanceDynamic>(Walls->GetMaterial(0));
+    const auto Dimensions = Surface->K2_GetVectorParameterValue(TEXT("MazeDimensions"));
+    TestTrue(TEXT("Material follows geometry"), Dimensions.Equals(FLinearColor(240, 600, 72)));
+    TInlineComponentArray<USpotLightComponent*> Lights(Maze);
+    TestEqual(TEXT("Zero spacing lights each open cell"), Lights.Num(), 7);
+    for (const auto* Light : Lights)
+    {
+        TestEqual(TEXT("Custom light intensity"), Light->Intensity, 14.f);
+    }
+    auto* Trigger = Maze->FindComponentByClass<UBoxComponent>();
+    if (!TestNotNull(TEXT("Exit trigger"), Trigger)) { return false; }
+    TestEqual(TEXT("Custom trigger inset"), Trigger->GetUnscaledBoxExtent(), FVector(80, 80, 100));
+    TestTrue(TEXT("Exit reachable from floor"), Trigger->GetRelativeLocation().Z - Trigger->GetUnscaledBoxExtent().Z < 88);
+    return true;
+}
+
 IMPLEMENT_COMPLEX_AUTOMATION_TEST(FMazeFloorTest, "MazeExplorer.Rendering.Floor",
     EAutomationTestFlags::ClientContext | EAutomationTestFlags::ProductFilter)
 
@@ -217,7 +265,7 @@ bool FMazeFloorTest::RunTest(const FString& Parameters)
 
     const FMazeGrid& Grid = Layout.Grid;
     // Keep pawn-channel probes clear of the startup maze and its blocking walls.
-    const FVector Origin(500, -800 - Dimensions.Y * AMazeActor::CellSizeCm, 50);
+    const FVector Origin(500, -800 - Dimensions.Y * GetDefault<AMazeActor>()->Geometry.CellSizeCm, 50);
     AMazeActor* Maze = World->SpawnActor<AMazeActor>(Origin, FRotator::ZeroRotator);
     if (!TestNotNull(TEXT("Maze actor"), Maze))
     {
@@ -256,29 +304,29 @@ bool FMazeFloorTest::RunTest(const FString& Parameters)
     for (int32 I = 0; I < Lights.Num(); ++I)
     {
         const FVector Position = Lights[I]->GetRelativeLocation();
-        const int32 X = FMath::FloorToInt(Position.X / AMazeActor::CellSizeCm);
-        const int32 Y = FMath::FloorToInt(Position.Y / AMazeActor::CellSizeCm);
+        const int32 X = FMath::FloorToInt(Position.X / Maze->Geometry.CellSizeCm);
+        const int32 Y = FMath::FloorToInt(Position.Y / Maze->Geometry.CellSizeCm);
         TestTrue(TEXT("Active lamp over an open cell"), Grid.GetCell(X, Y) == EMazeCell::Open &&
             Lights[I]->IsVisible() && Lights[I]->Intensity > 0);
         for (int32 J = 0; J < I; ++J)
         {
             TestTrue(TEXT("Lamps at least four cells apart"),
-                FVector::Dist2D(Position, Lights[J]->GetRelativeLocation()) >= 4 * AMazeActor::CellSizeCm);
+                FVector::Dist2D(Position, Lights[J]->GetRelativeLocation()) >= 4 * Maze->Geometry.CellSizeCm);
         }
     }
     const FBox LampBounds = Fixtures->CalcBounds(Fixtures->GetComponentTransform()).GetBox();
-    TestEqual(TEXT("Lamp underside"), LampBounds.Min.Z, Origin.Z + AMazeActor::WallHeightCm - 6, 0.01);
+    TestEqual(TEXT("Lamp underside"), LampBounds.Min.Z, Origin.Z + Maze->Geometry.WallHeightCm - 6, 0.01);
     AddInfo(FString::Printf(TEXT("%s lamps=%d"), *Parameters, Lights.Num()));
     const FBox Bounds = Floor->CalcBounds(Floor->GetComponentTransform()).GetBox();
-    const FVector Size = FVector(Grid.GetWidth(), Grid.GetHeight(), 0) * AMazeActor::CellSizeCm;
+    const FVector Size = FVector(Grid.GetWidth(), Grid.GetHeight(), 0) * Maze->Geometry.CellSizeCm;
     TestEqual(TEXT("Floor starts at outer corner"), FVector(Bounds.Min.X, Bounds.Min.Y, Bounds.Max.Z), Origin);
     TestEqual(TEXT("Floor ends at opposite corner"), Bounds.Max, Origin + Size);
     const FBox WallBounds = Walls->CalcBounds(Walls->GetComponentTransform()).GetBox();
     TestEqual(TEXT("Top meets wall bases"), Bounds.Max.Z, WallBounds.Min.Z);
 
     const FBox Roof = Ceiling->CalcBounds(Ceiling->GetComponentTransform()).GetBox();
-    TestEqual(TEXT("Ceiling meets wall tops"), Roof.Min, Origin + FVector(0, 0, AMazeActor::WallHeightCm));
-    TestEqual(TEXT("Ceiling spans grid"), Roof.Max, Bounds.Max + FVector(0, 0, AMazeActor::WallHeightCm + 20));
+    TestEqual(TEXT("Ceiling meets wall tops"), Roof.Min, Origin + FVector(0, 0, Maze->Geometry.WallHeightCm));
+    TestEqual(TEXT("Ceiling spans grid"), Roof.Max, Bounds.Max + FVector(0, 0, Maze->Geometry.WallHeightCm + 20));
     TestFalse(TEXT("Trim leaves pawn queries clear"), Ceiling->IsCollisionEnabled() || Fixtures->IsCollisionEnabled());
 
     const FVector Start = Maze->CellToWorld(Layout.Start);
@@ -319,7 +367,7 @@ bool FMazeFloorTest::RunTest(const FString& Parameters)
             const FVector Center = Maze->CellToWorld({X, Y});
             if (Grid.GetCell(X, Y) == EMazeCell::Wall)
             {
-                const FVector Top = Center + FVector(0, 0, AMazeActor::WallHeightCm);
+                const FVector Top = Center + FVector(0, 0, Maze->Geometry.WallHeightCm);
                 FHitResult Hit;
                 if (TestTrue(FString::Printf(TEXT("Wall blocks pawn at (%d,%d)"), X, Y),
                     World->LineTraceSingleByChannel(Hit, Top + FVector(0, 0, 50), Center, ECC_Pawn) &&
@@ -414,7 +462,7 @@ bool FMazeInteriorTest::RunTest(const FString& Parameters)
             FRotator Actual;
             Player->GetPlayerViewPoint(Eye, Actual);
             TestTrue(Name, FVector::Dist2D(Eye, Location) < 0.1 && Actual.Equals(Facing, 0.01)
-                && Eye.Z > 0 && Eye.Z < AMazeActor::WallHeightCm - 6);
+                && Eye.Z > 0 && Eye.Z < Maze->Geometry.WallHeightCm - 6);
             AddInfo(FString::Printf(TEXT("%s eye=%s view=%s"), Name, *Eye.ToString(), *Actual.ToString()));
             return true;
         }));

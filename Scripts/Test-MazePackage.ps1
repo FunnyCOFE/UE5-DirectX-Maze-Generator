@@ -33,8 +33,8 @@ function Invoke-MazePackageTest($name, $filter, $expected, $options) {
     return $Matches[1]
 }
 
-Invoke-MazePackageTest Headless 'MazeExplorer.' 16 '-nullrhi -MazeSize=101 -MazeSeed=0' | Out-Null
-$first = Invoke-MazePackageTest Rendered 'MazeExplorer.' 16 "$render -MazeStartCapture -MazeArtCapture -MazeExitCapture"
+Invoke-MazePackageTest Headless 'MazeExplorer.' 17 '-nullrhi -MazeSize=101 -MazeSeed=0' | Out-Null
+$first = Invoke-MazePackageTest Rendered 'MazeExplorer.' 17 "$render -MazeMapTest -MazeStartCapture -MazeArtCapture -MazeExitCapture"
 $second = Invoke-MazePackageTest Relaunch 'MazeExplorer.Boot.Launch' 1 "$render -MazeStartCapture"
 if ($first -eq $second) { throw 'Both unseeded launches produced the same wall layout' }
 foreach ($image in 'Start','StartMarker','Straight','Junction','Turn','BetweenLamps','DeadEnd','Contact','Ceiling','Floor','Approach','Completed') {

@@ -70,6 +70,24 @@ else:
         if not edit.connect_material_property(source, "", prop):
             raise RuntimeError(f"Failed to connect {prop}")
 
+# Add missing pins when upgrading an existing graph. Preserve the position and normal links.
+pins = list(surface.get_editor_property("inputs"))
+for index, (pin, parameter, default) in enumerate((
+    ("Dimensions", "MazeDimensions", (200, 300, 64)),
+    ("Fixture", "MazeFixture", (6, 0, 0)),
+    ("LampColor", "MazeLampColor", (1, 0.82, 0.56)),
+)):
+    if any(str(entry.get_editor_property("input_name")) == pin for entry in pins):
+        continue
+    entry = ue.CustomInput()
+    entry.set_editor_property("input_name", pin)
+    pins.append(entry)
+    surface.set_editor_property("inputs", pins)
+    value = node(ue.MaterialExpressionVectorParameter, -1100, 460 + index * 240,
+                 parameter_name=parameter, default_value=ue.LinearColor(*default, 1))
+    connect(value, surface, pin)
+    pins = list(surface.get_editor_property("inputs"))
+
 edit.set_material_usage(material, ue.MaterialUsage.MATUSAGE_INSTANCED_STATIC_MESHES)
 edit.recompile_material(material)
 if not ue.EditorAssetLibrary.save_loaded_asset(material, only_if_is_dirty=False):

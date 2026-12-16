@@ -12,7 +12,11 @@ using Microsoft::WRL::ComPtr;
 
 // Embedded so the same renderer works in a cooked game and an ordinary Windows SDK build.
 static constexpr char Shader[] = R"(
-cbuffer Grid : register(b0) { float Side; }
+cbuffer Grid : register(b0)
+{
+    float4 Passage, Start, Exit, Diamond;
+    float DiamondRadius, Side;
+}
 struct Vertex
 {
     float4 Position : SV_Position;
@@ -30,18 +34,19 @@ Vertex VS(float2 cell : CELL, uint kind : KIND, uint id : SV_VertexID)
 }
 float4 PS(Vertex v) : SV_Target
 {
-    float3 path = float3(0.35, 0.72, 0.76);
+    float4 path = Passage;
     float2 d = abs(v.UV - 0.5);
-    if (v.Kind == 1) path = float3(1, 0.65, 0.16);
-    if (v.Kind == 2) path = d.x + d.y < 0.46 ? float3(0.90, 1, 1) : float3(0.04, 0.37, 1);
-    return float4(path, 1);
+    if (v.Kind == 1) path = Start;
+    if (v.Kind == 2) path = d.x + d.y < DiamondRadius ? Diamond : Exit;
+    return path;
 }
 )";
 
 // Return the first failed call. All objects stay alive until the fence completes.
 #define MAP_DX_CHECK(Call) do { const HRESULT Result = (Call); if (FAILED(Result)) return Result; } while (false)
 
-long Render(ID3D12Device* Device, unsigned Side, const std::vector<Instance>& Cells, std::vector<uint8_t>& RGBA)
+long Render(ID3D12Device* Device, unsigned Side, const std::vector<Instance>& Cells,
+    const Palette& Colors, std::vector<uint8_t>& RGBA)
 {
     if (!Device || !Side || Cells.empty() || Cells.size() > UINT_MAX / sizeof(Instance))
         return E_INVALIDARG;
@@ -51,8 +56,15 @@ long Render(ID3D12Device* Device, unsigned Side, const std::vector<Instance>& Ce
     MAP_DX_CHECK(D3DCompile(Shader, sizeof(Shader) - 1, nullptr, nullptr, nullptr, "PS", "ps_5_0", 0, 0, &PS, nullptr));
     D3D12_ROOT_PARAMETER Scale{};
     Scale.ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-    Scale.Constants.Num32BitValues = 1;
-    Scale.ShaderVisibility = D3D12_SHADER_VISIBILITY_VERTEX;
+    struct GridConstants
+    {
+        Color Passage, Start, Exit, Diamond;
+        float DiamondRadius, Side;
+    };
+    const GridConstants Grid{Colors.Passage, Colors.Start, Colors.Exit, Colors.Diamond,
+        Colors.DiamondRadius, static_cast<float>(Side)};
+    Scale.Constants.Num32BitValues = sizeof(Grid) / sizeof(float);
+    Scale.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
     const D3D12_ROOT_SIGNATURE_DESC RootDesc = {1, &Scale, 0, nullptr,
         D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT};
     MAP_DX_CHECK(D3D12SerializeRootSignature(&RootDesc, D3D_ROOT_SIGNATURE_VERSION_1, &Signature, nullptr));
@@ -136,11 +148,10 @@ long Render(ID3D12Device* Device, unsigned Side, const std::vector<Instance>& Ce
         PSO.Get(), IID_PPV_ARGS(&List)));
     const D3D12_VIEWPORT Viewport{0, 0, Resolution, Resolution, 0, 1};
     const D3D12_RECT Scissor{0, 0, Resolution, Resolution};
-    const float Background[] = {0.035f, 0.075f, 0.12f, 1};
-    const float Size = static_cast<float>(Side);
+    const float Background[] = {Colors.Background.R, Colors.Background.G, Colors.Background.B, Colors.Background.A};
     const D3D12_VERTEX_BUFFER_VIEW Instances{Upload->GetGPUVirtualAddress(), Bytes, sizeof(Instance)};
     List->SetGraphicsRootSignature(Root.Get());
-    List->SetGraphicsRoot32BitConstants(0, 1, &Size, 0);
+    List->SetGraphicsRoot32BitConstants(0, Scale.Constants.Num32BitValues, &Grid, 0);
     List->RSSetViewports(1, &Viewport);
     List->RSSetScissorRects(1, &Scissor);
     List->OMSetRenderTargets(1, &RTV, FALSE, nullptr);

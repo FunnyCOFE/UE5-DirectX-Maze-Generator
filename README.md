@@ -16,6 +16,23 @@ On 64-bit Windows, run **`Builds\Win64\MazeExplorer.exe`**. Keep the entire `Win
 
 Movement follows your horizontal heading even when looking up. Diagonals are speed limited. There is no jump or menu. Relaunch for a new random seed. Layouts can repeat by chance.
 
+## Edit the game in Unreal
+
+Open **Content → Blueprints** and choose **Class Defaults** on the relevant Blueprint. Compile, save and start a new play session to apply changes.
+
+| Blueprint | Where to tune the game |
+| --- | --- |
+| [BP_MazeGameMode](Content/Blueprints/BP_MazeGameMode.uasset) | **Maze → Generation** controls size, random or fixed seed, log preview and spawn height. The game mode selects the maze actor, default pawn and HUD classes. |
+| [BP_MazeActor](Content/Blueprints/BP_MazeActor.uasset) | **Maze** contains geometry, lighting, markers, exit trigger and materials. The **Walls** component supplies the shared box mesh. Use a centred box with simple collision. |
+| [BP_MazeCharacter](Content/Blueprints/BP_MazeCharacter.uasset) | **Maze → Input** selects the mapping context, actions, priority and sensitivity. **Maze → Camera** sets the pitch limits. Select **Character Movement** for Max Walk Speed, **Capsule** for collision and **FirstPersonCamera** for eye offset and exposure. |
+| [BP_MazeMapHUD](Content/Blueprints/BP_MazeMapHUD.uasset) | **Maze → Map Settings** controls startup visibility, screen fraction, margins, colours and arrow dimensions. |
+
+To change keys, edit [IMC_Maze](Content/Input/IMC_Maze.uasset) under **Content → Input**. Keep **IA_Move** and **IA_Look** as Axis2D actions. Movement uses X for forward and Y for right with cumulative input. **IA_ToggleMap** is a digital action. The HUD shows the first map binding. If you replace an action, update the mapping context and the character reference together.
+
+For a fixed layout, turn off **Random Seed** and set **Seed** on the game mode. [Launch options and toolbar overrides](docs/maze-launch.md) take precedence. Keep the spawn height above the capsule half-height and the trigger inset slightly larger than the capsule radius. The supplied surface material receives maze and lamp dimensions from the actor.
+
+In a Blueprint graph, cast **Get Game Mode** to **MazeGameMode** to read the active seed, size, start and exit cells, first direction and open cells. Its **Maze** reference provides **Cell To World** and **Completed**. Cast **Get HUD** to **MazeMapHUD** to call **Toggle Map** or **Is Map Visible**.
+
 ## Direct3D 12 minimap
 
 Press **M** or launch with `-d3d12 -MazeDX12Map` to reveal the layout. The white arrow tracks your position and heading. Amber marks the start and a blue tile with a white diamond marks the exit. The map starts hidden and is available only on Windows with Direct3D 12.
@@ -49,7 +66,7 @@ $archive = "$PWD\Builds\Win64"
 if ($LASTEXITCODE) { throw 'Win64 packaging failed' }
 ```
 
-Unreal Automation Tool builds the editor and native game targets, cooks Entry and its dependencies, stages the build under `Saved\StagedBuilds\Windows`, then packages and archives it. Look for `BUILD SUCCESSFUL`. The archive's `Manifest_UFSFiles_Win64.txt` should include Entry, Cube, BasicShapeMaterial and M_Maze. Development includes the client automation suite. Keep generated builds and reports out of source control.
+Unreal Automation Tool builds the editor and native game targets, cooks Entry and its dependencies, stages the build under `Saved\StagedBuilds\Windows`, then packages and archives it. Look for `BUILD SUCCESSFUL`. The archive's `Manifest_UFSFiles_Win64.txt` should include Entry, Cube, BasicShapeMaterial and M_Maze, the four maze Blueprints and the input assets. Development includes the client automation suite. Keep generated builds and reports out of source control.
 
 ## Verify the archive
 
@@ -63,8 +80,8 @@ Run the following from the same project root after packaging, with the editor cl
 
 | Run | Expected observations |
 | --- | --- |
-| Headless | 16 passed with NullRHI at size 101, seed 0. Expect 5,202 walls. |
-| Rendered | 16 passed on offscreen D3D12 at 960×600, default size 31. Expect 512 walls and 12 PNGs. |
+| Headless | 17 passed with NullRHI at size 101, seed 0. Expect 5,202 walls. |
+| Rendered | 17 passed on offscreen D3D12 at 960×600, default size 31. Expect 512 walls and 12 PNGs. |
 | Relaunch | Boot.Launch passes with a different wall layout CRC from Rendered. Both launches omit the seed. |
 
 Open the printed folder under `Saved\PackageChecks` for logs, per-run `index.json` and screenshots. Compare `Rendered/Start.png` with `Relaunch/Start.png`. Similar first corridors are possible. The CRC covers the full wall grid. Check the floor, ceiling, junctions and turns for continuous surfaces, readable lighting and missing materials. Compare the blue light in `Approach.png` with green in `Completed.png`.
@@ -85,4 +102,4 @@ The optional debug switches accept a square side of 5–101 cells (default 31) a
 - [Generation](Source/MazeExplorer/Generation/MazeGenerator.cpp) uses seeded, iterative randomized depth-first search. Starting at (1,1) in a solid grid, choose an unvisited interior room two cells away, open it and the intervening wall, then push it. Pop at dead ends. Each new room has one parent, so the passages form a connected tree with a closed perimeter. The first deepest room is a farthest reachable exit. For width W and height H, generation takes **O(W × H) time and space**, including the grid and worst-case stack. Each room is pushed and popped once, checking at most four directions per step.
 - [Rendering](Source/MazeExplorer/Rendering/MazeActor.cpp) uses 2 m cells and 3 m walls. One instanced static mesh component batches blocking engine cubes. A continuous floor supports the capsule. The ceiling, fixtures and markers are visual. Static geometry is built once. Instancing limits actor and draw overhead, while collision bodies and individual lights still cost setup time and memory.
 - **Visual bonuses** include the original [procedural surface shader](Tools/MazeSurface.hlsl) baked into the material asset, ceiling lamps, amber start and a one-shot blue-to-green exit. Maze-relative coordinates maintain texture scale. Junctions get lighting priority, spotlights fade by 30 m and cast no shadows. Geometry and light placement scan the grid with bounded work per cell. Large layouts can still hitch.
-- [Player](Source/MazeExplorer/Player/MazeCharacter.cpp) creates Enhanced Input mappings in C++, clamps pitch to ±85° and uses CharacterMovement for walking and capsule collision.
+- [Player](Source/MazeExplorer/Player/MazeCharacter.cpp) binds Enhanced Input assets, clamps pitch to ±85° by default and uses CharacterMovement for walking and capsule collision.

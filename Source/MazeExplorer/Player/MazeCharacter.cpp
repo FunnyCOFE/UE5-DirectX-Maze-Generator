@@ -9,11 +9,23 @@
 #include "GameFramework/PlayerController.h"
 #include "InputAction.h"
 #include "InputMappingContext.h"
-#include "InputModifiers.h"
+#include "Rendering/MazeMapHUD.h"
+#include "UObject/ConstructorHelpers.h"
 
 AMazeCharacter::AMazeCharacter()
 {
-    GetCapsuleComponent()->InitCapsuleSize(34.f, 88.f);
+    static ConstructorHelpers::FObjectFinder<UInputMappingContext> Context(TEXT("/Game/Input/IMC_Maze.IMC_Maze"));
+    static ConstructorHelpers::FObjectFinder<UInputAction> MoveAsset(TEXT("/Game/Input/IA_Move.IA_Move"));
+    static ConstructorHelpers::FObjectFinder<UInputAction> LookAsset(TEXT("/Game/Input/IA_Look.IA_Look"));
+    static ConstructorHelpers::FObjectFinder<UInputAction> MapAsset(TEXT("/Game/Input/IA_ToggleMap.IA_ToggleMap"));
+    InputContext = Context.Object;
+    MoveAction = MoveAsset.Object;
+    LookAction = LookAsset.Object;
+    ToggleMapAction = MapAsset.Object;
+
+    constexpr float CapsuleRadiusCm = 34.f;
+    constexpr float CapsuleHalfHeightCm = 88.f;
+    GetCapsuleComponent()->InitCapsuleSize(CapsuleRadiusCm, CapsuleHalfHeightCm);
     GetCapsuleComponent()->SetCollisionProfileName(UCollisionProfile::Pawn_ProfileName);
     JumpMaxCount = 0;
     BaseEyeHeight = 64.f;
@@ -48,29 +60,19 @@ void AMazeCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCompo
         return;
     }
 
+    if (!ensure(InputContext && LookAction && MoveAction && ToggleMapAction))
+    {
+        return;
+    }
     // A restart can rebuild the input component while the local player survives.
-    if (InputContext)
+    if (Subsystem->HasMappingContext(InputContext))
     {
         Subsystem->RemoveMappingContext(InputContext);
     }
-    InputContext = NewObject<UInputMappingContext>(this);
-    UInputAction* LookAction = NewObject<UInputAction>(InputContext);
-    LookAction->ValueType = EInputActionValueType::Axis2D;
-    InputContext->MapKey(LookAction, EKeys::Mouse2D);
     Input->BindAction(LookAction, ETriggerEvent::Triggered, this, &AMazeCharacter::Look);
-
-    // Keys start on X (forward). Sum signed contributions so opposite keys cancel per axis.
-    UInputAction* MoveAction = NewObject<UInputAction>(InputContext);
-    MoveAction->ValueType = EInputActionValueType::Axis2D;
-    MoveAction->AccumulationBehavior = EInputActionAccumulationBehavior::Cumulative;
-    InputContext->MapKey(MoveAction, EKeys::W);
-    InputContext->MapKey(MoveAction, EKeys::S).Modifiers.Add(NewObject<UInputModifierNegate>(InputContext));
-    InputContext->MapKey(MoveAction, EKeys::D).Modifiers.Add(NewObject<UInputModifierSwizzleAxis>(InputContext));
-    auto& Left = InputContext->MapKey(MoveAction, EKeys::A);
-    Left.Modifiers.Add(NewObject<UInputModifierNegate>(InputContext));
-    Left.Modifiers.Add(NewObject<UInputModifierSwizzleAxis>(InputContext));
     Input->BindAction(MoveAction, ETriggerEvent::Triggered, this, &AMazeCharacter::Move);
-    Subsystem->AddMappingContext(InputContext, 0);
+    Input->BindAction(ToggleMapAction, ETriggerEvent::Started, this, &AMazeCharacter::ToggleMap);
+    Subsystem->AddMappingContext(InputContext, MappingPriority);
 
     Player->SetShowMouseCursor(false);
     Player->SetInputMode(FInputModeGameOnly());
@@ -86,8 +88,18 @@ void AMazeCharacter::UnPossessed()
             Subsystem->RemoveMappingContext(InputContext);
         }
     }
-    InputContext = nullptr;
     Super::UnPossessed();
+}
+
+void AMazeCharacter::ToggleMap()
+{
+    if (const auto* Player = Cast<APlayerController>(GetController()))
+    {
+        if (auto* HUD = Cast<AMazeMapHUD>(Player->GetHUD()))
+        {
+            HUD->ToggleMap();
+        }
+    }
 }
 
 void AMazeCharacter::Move(const FInputActionValue& Value)
@@ -100,8 +112,8 @@ void AMazeCharacter::Move(const FInputActionValue& Value)
 void AMazeCharacter::Look(const FInputActionValue& Value)
 {
     // Mouse deltas already cover this frame. Clamp before the controller wraps large rotations.
-    const FVector2D Delta = Value.Get<FVector2D>();
+    const FVector2D Delta = Value.Get<FVector2D>() * MouseSensitivity;
     const double Pitch = FRotator::NormalizeAxis(GetControlRotation().Pitch);
     AddControllerYawInput(Delta.X);
-    AddControllerPitchInput(FMath::Clamp(Pitch + Delta.Y, -85.0, 85.0) - Pitch);
+    AddControllerPitchInput(FMath::Clamp(Pitch + Delta.Y, MinLookPitch, MaxLookPitch) - Pitch);
 }
