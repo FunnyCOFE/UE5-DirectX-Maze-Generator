@@ -8,6 +8,7 @@ struct FMazeLayout
     FMazeGrid Grid;
     FIntPoint Start = FIntPoint::ZeroValue;
     FIntPoint FirstDirection = FIntPoint::ZeroValue; // One cell from Start into the first corridor.
+    FIntPoint Exit = FIntPoint::ZeroValue; // Farthest open cell by cardinal path distance from Start.
 };
 
 namespace MazeGenerator

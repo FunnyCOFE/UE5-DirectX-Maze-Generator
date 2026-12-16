@@ -27,6 +27,7 @@ bool MazeGenerator::TryGenerate(int32 Width, int32 Height, int32 Seed, FMazeLayo
     FRandomStream Random(Seed);
     TArray<FIntPoint> Stack;
     Stack.Push(Layout.Start);
+    int32 DeepestRoom = 0;
 
     while (!Stack.IsEmpty())
     {
@@ -61,6 +62,13 @@ bool MazeGenerator::TryGenerate(int32 Width, int32 Height, int32 Seed, FMazeLayo
         if (Layout.FirstDirection == FIntPoint::ZeroValue)
         {
             Layout.FirstDirection = Step;
+        }
+        // Each new room has one parent, so the stack is its unique path from Start.
+        // Each edge adds two cells. Keep the first room at the greatest depth.
+        if (Stack.Num() > DeepestRoom)
+        {
+            DeepestRoom = Stack.Num();
+            Layout.Exit = Next;
         }
         Stack.Push(Next);
     }

@@ -2,8 +2,10 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 
+#include "Components/BoxComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
+#include "Components/PointLightComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "GameFramework/Character.h"
@@ -79,6 +81,20 @@ static void CheckMazeWorld(FAutomationTestBase& Test, UWorld* World)
     AActor* Start = Starts[0];
     Test.TestTrue(TEXT("Repeat lookup reuses the start"), Mode->FindPlayerStart(Player) == Start);
     AMazeActor* Maze = CastChecked<AMazeActor>(Mazes[0]);
+    auto* Trigger = Maze->FindComponentByClass<UBoxComponent>();
+    auto* Light = FindObjectFast<UPointLightComponent>(Maze, TEXT("ExitLight"));
+    auto* Diamond = FindObjectFast<UInstancedStaticMeshComponent>(Maze, TEXT("ExitMarker"));
+    if (!Test.TestNotNull(TEXT("Exit trigger"), Trigger) || !Test.TestNotNull(TEXT("Exit light"), Light)
+        || !Test.TestNotNull(TEXT("Exit marker"), Diamond))
+    {
+        return;
+    }
+    Test.TestTrue(TEXT("Fresh maze starts with armed blue exit"), Trigger->IsCollisionEnabled()
+        && Light->GetLightColor().B > Light->GetLightColor().G);
+    Test.TestTrue(TEXT("Visible nonblocking marker"), Diamond->IsVisible() && Diamond->GetInstanceCount() > 0
+        && !Diamond->IsCollisionEnabled() && Diamond->GetMaterial(0) != nullptr);
+    Test.TestTrue(TEXT("Light and marker in trigger cell"), Light->GetComponentLocation().Equals(Trigger->GetComponentLocation())
+        && FVector::Dist(Diamond->GetComponentLocation(), Trigger->GetComponentLocation()) < AMazeActor::CellSizeCm * 0.5);
     auto* Walls = Cast<UInstancedStaticMeshComponent>(Maze->GetRootComponent());
     auto* FloorMesh = Cast<UStaticMeshComponent>(Maze->GetDefaultSubobjectByName(TEXT("Floor")));
     if (!Test.TestNotNull(TEXT("Wall batch"), Walls) || !Test.TestNotNull(TEXT("Floor"), FloorMesh))
@@ -136,6 +152,16 @@ static void CheckMazeWorld(FAutomationTestBase& Test, UWorld* World)
         *World->GetName(), Mazes.Num(), Starts.Num(), Walls->GetInstanceCount(),
         FCrc::MemCrc32(Occupied.GetData(), Occupied.Num()), *Marker.ToString(), *Pawn.ToString(),
         *Eye.ToString(), View.Yaw));
+
+    // Finish each PIE session before starting the next one in the same editor process.
+    if (World->WorldType == EWorldType::PIE)
+    {
+        const FVector Exit = Trigger->GetComponentLocation();
+        Character->SetActorLocation(FVector(Exit.X, Exit.Y, Pawn.Z), false, nullptr, ETeleportType::TeleportPhysics);
+        Test.TestTrue(TEXT("PIE exit turns green and disarms"), !Trigger->IsCollisionEnabled()
+            && Light->GetLightColor().G > Light->GetLightColor().B);
+        Test.AddInfo(TEXT("PIE blue to green at ") + Exit.ToString());
+    }
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMazeLaunchTest, "MazeExplorer.Boot.Launch",

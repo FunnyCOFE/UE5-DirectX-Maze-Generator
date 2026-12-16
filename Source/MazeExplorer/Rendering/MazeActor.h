@@ -6,6 +6,7 @@
 class FMazeGrid;
 class UInstancedStaticMeshComponent;
 class UMaterialInterface;
+class UPointLightComponent;
 class UStaticMeshComponent;
 
 UCLASS()
@@ -22,12 +23,23 @@ public:
     // The actor origin is the outer corner of (0, 0). Return the cell centre at floor level.
     FVector CellToWorld(FIntPoint Cell) const;
 
-    // Build the enclosure and lights together, once per actor.
-    [[nodiscard]] bool BuildMaze(const FMazeGrid& Grid);
+    // Build once per actor. An exit, when supplied, must be an open dead end.
+    [[nodiscard]] bool BuildMaze(const FMazeGrid& Grid, TOptional<FIntPoint> Exit = {});
 
 private:
     static FVector CellCenterLocal(FIntPoint Cell);
     void PlaceLights(const FMazeGrid& Grid);
+    void PlaceExit(FIntPoint Cell, FIntPoint Direction);
+
+    UFUNCTION()
+    void OnExitOverlap(UPrimitiveComponent* Trigger, AActor* OtherActor, UPrimitiveComponent* OtherComponent,
+        int32 OtherBodyIndex, bool bFromSweep, const FHitResult& SweepResult);
+
+    UPROPERTY()
+    TObjectPtr<UPointLightComponent> ExitLight;
+
+    UPROPERTY()
+    TObjectPtr<UMaterialInterface> MarkerMaterial;
 
     UPROPERTY()
     TObjectPtr<UMaterialInterface> SurfaceMaterial;

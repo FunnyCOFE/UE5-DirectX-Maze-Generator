@@ -2,7 +2,6 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 
-#include "Containers/BitArray.h"
 #include "Containers/Set.h"
 #include "Generation/MazeGenerator.h"
 #include "Misc/AutomationTest.h"
@@ -127,6 +126,7 @@ bool FMazeGeneratorSeedsTest::RunTest(const FString& Parameters)
         TestEqual(Label + TEXT(" cells"), DescribeGrid(Replay.Grid), Rows);
         TestEqual(Label + TEXT(" start"), Replay.Start, Original.Start);
         TestEqual(Label + TEXT(" direction"), Replay.FirstDirection, Original.FirstDirection);
+        TestEqual(Label + TEXT(" exit"), Replay.Exit, Original.Exit);
         AddInfo(FString::Printf(TEXT("%s step (%d,%d) %s"), *Label,
             Original.FirstDirection.X, Original.FirstDirection.Y, *Rows));
         if (Index < 32)
@@ -191,12 +191,12 @@ bool FMazeGeneratorSmallTest::RunTest(const FString& Parameters)
 }
 
 // Walk one cell at a time from the reported start, without assuming any room or passage pattern.
-static int32 CountReachableCells(const FMazeGrid& Grid, FIntPoint Start)
+static int32 MeasurePaths(const FMazeGrid& Grid, FIntPoint Start, TArray<int32>& Distances)
 {
-    TBitArray<> Visited(false, Grid.GetWidth() * Grid.GetHeight());
+    Distances.Init(INDEX_NONE, Grid.GetWidth() * Grid.GetHeight());
     TArray<FIntPoint> Queue;
     Queue.Add(Start);
-    Visited[Grid.GetIndex(Start.X, Start.Y)] = true;
+    Distances[Grid.GetIndex(Start.X, Start.Y)] = 0;
 
     const FIntPoint Neighbours[] = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
     for (int32 Head = 0; Head < Queue.Num(); ++Head)
@@ -206,9 +206,9 @@ static int32 CountReachableCells(const FMazeGrid& Grid, FIntPoint Start)
         {
             const FIntPoint Next = Current + Offset;
             const int32 Index = Grid.GetIndex(Next.X, Next.Y);
-            if (Index != INDEX_NONE && !Visited[Index] && Grid.GetCell(Next.X, Next.Y) == EMazeCell::Open)
+            if (Index != INDEX_NONE && Distances[Index] == INDEX_NONE && Grid.GetCell(Next.X, Next.Y) == EMazeCell::Open)
             {
-                Visited[Index] = true;
+                Distances[Index] = Distances[Grid.GetIndex(Current.X, Current.Y)] + 1;
                 Queue.Add(Next);
             }
         }
@@ -223,7 +223,7 @@ bool FMazeReachabilityTest::RunTest(const FString& Parameters)
 {
     const FIntPoint DefaultSize(31, 31);
     const FIntPoint MaximumSize(101, 101);
-    const FIntPoint Sizes[] = {{5, 3}, {3, 5}, {6, 8}, {17, 10}, DefaultSize, MaximumSize};
+    const FIntPoint Sizes[] = {{5, 3}, {3, 5}, {5, 5}, {6, 8}, {17, 10}, DefaultSize, MaximumSize};
     const int32 Seeds[] = {MIN_int32, -1234567, -1, 0, 1, 7, 42, MAX_int32};
     for (const FIntPoint Size : Sizes)
     {
@@ -265,10 +265,16 @@ bool FMazeReachabilityTest::RunTest(const FString& Parameters)
                     }
                 }
             }
-            const int32 Reached = CountReachableCells(Grid, Start);
+            TArray<int32> Distances;
+            const int32 Reached = MeasurePaths(Grid, Start, Distances);
             TestEqual(Label + TEXT(" reachable open cells"), Reached, OpenCount);
-            AddInfo(FString::Printf(TEXT("%s start (%d,%d) step (%d,%d) reached %d/%d"),
-                *Label, Start.X, Start.Y, Step.X, Step.Y, Reached, OpenCount));
+            const FIntPoint Exit = Layout.Exit;
+            const int32 Index = Grid.GetIndex(Exit.X, Exit.Y);
+            const int32 Distance = Distances.IsValidIndex(Index) ? Distances[Index] : INDEX_NONE;
+            TestTrue(Label + TEXT(" reachable exit beyond start"), Distance > 0);
+            TestEqual(Label + TEXT(" maximum shortest path"), Distance, FMath::Max(Distances));
+            AddInfo(FString::Printf(TEXT("%s start (%d,%d) step (%d,%d) reached %d/%d exit (%d,%d) distance %d"),
+                *Label, Start.X, Start.Y, Step.X, Step.Y, Reached, OpenCount, Exit.X, Exit.Y, Distance));
         }
     }
     return true;

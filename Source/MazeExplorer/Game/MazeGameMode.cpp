@@ -116,7 +116,7 @@ void AMazeGameMode::InitGame(const FString& MapName, const FString& Options, FSt
     }
 
     Maze = World->SpawnActor<AMazeActor>();
-    if (!Maze || !Maze->BuildMaze(Layout.Grid))
+    if (!Maze || !Maze->BuildMaze(Layout.Grid, Layout.Exit))
     {
         Fail(TEXT("Could not spawn or build the maze"));
         return;
@@ -150,8 +150,8 @@ void AMazeGameMode::InitGame(const FString& MapName, const FString& Options, FSt
         Fail(TEXT("Could not spawn the player start"));
         return;
     }
-    UE_LOG(LogMazeGame, Display, TEXT("Maze ready: start=(%d,%d) facing=(%d,%d)"),
-        Layout.Start.X, Layout.Start.Y, Next.X, Next.Y);
+    UE_LOG(LogMazeGame, Display, TEXT("Maze ready: start=(%d,%d) facing=(%d,%d) exit=(%d,%d)"),
+        Layout.Start.X, Layout.Start.Y, Next.X, Next.Y, Layout.Exit.X, Layout.Exit.Y);
     if (Launch.bPreview)
     {
         LogMazePreview(Layout);

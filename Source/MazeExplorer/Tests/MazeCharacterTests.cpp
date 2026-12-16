@@ -4,7 +4,9 @@
 
 #include "Camera/CameraComponent.h"
 #include "Camera/PlayerCameraManager.h"
+#include "Components/BoxComponent.h"
 #include "Components/CapsuleComponent.h"
+#include "Components/PointLightComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
@@ -317,7 +319,14 @@ bool FMazeCollisionTest::RunTest(const FString& Parameters)
     {
         return false;
     }
-    if (!TestTrue(TEXT("Build collision fixture"), Maze->BuildMaze(Grid)))
+    if (!TestTrue(TEXT("Build collision fixture"), Maze->BuildMaze(Grid, Route[UE_ARRAY_COUNT(Route) - 1])))
+    {
+        Maze->Destroy();
+        return false;
+    }
+    auto* Trigger = Maze->FindComponentByClass<UBoxComponent>();
+    auto* Light = FindObjectFast<UPointLightComponent>(Maze, TEXT("ExitLight"));
+    if (!TestNotNull(TEXT("Exit trigger"), Trigger) || !TestNotNull(TEXT("Exit light"), Light))
     {
         Maze->Destroy();
         return false;
@@ -390,7 +399,51 @@ bool FMazeCollisionTest::RunTest(const FString& Parameters)
     Hold(TEXT("W to first bend"), {EKeys::W}, {800 - Radius, 300});
     Hold(TEXT("D to interior face"), {EKeys::D}, {800 - Radius, 800 - Radius});
     Hold(TEXT("W to east perimeter"), {EKeys::W}, {1200 - Radius, 800 - Radius});
+
+    auto CheckExit = [=, this](FString Label, bool bReached)
+    {
+        ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([=, this] {
+            const FLinearColor Color = Light->GetLightColor();
+            TestTrue(Label + TEXT(" visible"), Light->IsVisible() && Light->Intensity > 0);
+            TestTrue(Label + TEXT(" light"), bReached ? Color.G > Color.B : Color.B > Color.G);
+            TestEqual(Label + TEXT(" trigger armed"), Trigger->IsCollisionEnabled(), !bReached);
+            AddInfo(Label + TEXT(" ") + Color.ToString());
+            return true;
+        }));
+    };
+    auto CaptureExit = [=, this](const TCHAR* Name)
+    {
+        FString Directory;
+        if (!FParse::Param(FCommandLine::Get(), TEXT("MazeExitCapture")) ||
+            !FParse::Value(FCommandLine::Get(), TEXT("ReportExportPath="), Directory))
+        {
+            return;
+        }
+        const FString Filename = Directory / Name;
+        ADD_LATENT_AUTOMATION_COMMAND(FWaitForShadersToFinishCompilingInGame());
+        ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Player] {
+            Player->SetControlRotation(FRotator(0, 100, 0));
+            return true;
+        }));
+        ADD_LATENT_AUTOMATION_COMMAND(FDelayedFunctionLatentCommand([Filename] {
+            FScreenshotRequest::RequestScreenshot(Filename, false, false);
+        }, 0.6f));
+        ADD_LATENT_AUTOMATION_COMMAND(FUntilCommand([] { return !FScreenshotRequest::IsScreenshotRequested(); },
+            [this] { FScreenshotRequest::Reset(); AddError(TEXT("Exit capture timed out")); return true; }));
+        ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Player] {
+            Player->SetControlRotation(FRotator::ZeroRotator);
+            return true;
+        }));
+    };
+    CheckExit(TEXT("Approach"), false);
+    CaptureExit(TEXT("Approach.png"));
     Hold(TEXT("D to south dead end"), {EKeys::D}, {1200 - Radius, 1200 - Radius});
+    CheckExit(TEXT("First arrival"), true);
+    Hold(TEXT("A back to bend"), {EKeys::A}, {1200 - Radius, 600 + Radius});
+    CheckExit(TEXT("After leaving"), true);
+    CaptureExit(TEXT("Completed.png"));
+    Hold(TEXT("D to closed exit again"), {EKeys::D}, {1200 - Radius, 1200 - Radius});
+    CheckExit(TEXT("Second arrival"), true);
     ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([=] {
         Movement->StopMovementImmediately();
         Character->SetActorLocation(Start, false, nullptr, ETeleportType::TeleportPhysics);

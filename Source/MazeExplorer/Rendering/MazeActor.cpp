@@ -1,13 +1,18 @@
 #include "Rendering/MazeActor.h"
 
+#include "Components/BoxComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
+#include "Components/PointLightComponent.h"
 #include "Components/SpotLightComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/CollisionProfile.h"
 #include "Engine/StaticMesh.h"
+#include "GameFramework/Pawn.h"
 #include "Generation/MazeGrid.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "UObject/ConstructorHelpers.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogMazeActor, Log, All);
 
 AMazeActor::AMazeActor()
 {
@@ -21,8 +26,11 @@ AMazeActor::AMazeActor()
     static ConstructorHelpers::FObjectFinder<UStaticMesh> Cube(TEXT("/Engine/BasicShapes/Cube.Cube"));
     static ConstructorHelpers::FObjectFinder<UMaterialInterface> Material(
         TEXT("/Game/Materials/M_Maze.M_Maze"));
+    static ConstructorHelpers::FObjectFinder<UMaterialInterface> Solid(
+        TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
     Walls->SetStaticMesh(Cube.Object);
     SurfaceMaterial = Material.Object;
+    MarkerMaterial = Solid.Object;
 
     Floor = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Floor"));
     Floor->SetupAttachment(Walls);
@@ -49,11 +57,38 @@ FVector AMazeActor::CellToWorld(FIntPoint Cell) const
     return GetActorTransform().TransformPosition(CellCenterLocal(Cell));
 }
 
-bool AMazeActor::BuildMaze(const FMazeGrid& Grid)
+bool AMazeActor::BuildMaze(const FMazeGrid& Grid, TOptional<FIntPoint> Exit)
 {
     if (bMazeBuilt || Grid.GetWidth() == 0 || !Walls->GetStaticMesh() || !SurfaceMaterial)
     {
         return false;
+    }
+
+    // Mount the marker on the solid face opposite the only way into this dead end.
+    FIntPoint ExitDirection = FIntPoint::ZeroValue;
+    if (Exit)
+    {
+        if (!MarkerMaterial || Grid.GetCell(Exit->X, Exit->Y) != EMazeCell::Open)
+        {
+            return false;
+        }
+        const FIntPoint Directions[] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+        for (const FIntPoint Direction : Directions)
+        {
+            const FIntPoint From = *Exit - Direction;
+            if (Grid.GetCell(From.X, From.Y) == EMazeCell::Open)
+            {
+                if (ExitDirection != FIntPoint::ZeroValue)
+                {
+                    return false;
+                }
+                ExitDirection = Direction;
+            }
+        }
+        if (ExitDirection == FIntPoint::ZeroValue)
+        {
+            return false;
+        }
     }
 
     constexpr double CubeSizeCm = 100.0;
@@ -95,8 +130,72 @@ bool AMazeActor::BuildMaze(const FMazeGrid& Grid)
     Fixtures->SetStaticMesh(Walls->GetStaticMesh());
     Fixtures->SetMaterial(0, Surface);
     PlaceLights(Grid);
+    if (Exit)
+    {
+        PlaceExit(*Exit, ExitDirection);
+    }
     bMazeBuilt = true;
     return true;
+}
+
+void AMazeActor::PlaceExit(FIntPoint Cell, FIntPoint Direction)
+{
+    const FVector Center = CellCenterLocal(Cell) + FVector(0, 0, WallHeightCm * 0.5);
+    const FVector Forward(Direction.X, Direction.Y, 0);
+
+    // A raised diamond frame and central tile, clear of the player's eye even at wall contact.
+    auto* Marker = NewObject<UInstancedStaticMeshComponent>(this, TEXT("ExitMarker"));
+    Marker->SetupAttachment(Walls);
+    Marker->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    Marker->SetCanEverAffectNavigation(false);
+    Marker->SetCastShadow(false);
+    Marker->SetStaticMesh(Walls->GetStaticMesh());
+    Marker->SetMaterial(0, MarkerMaterial);
+    Marker->SetVectorParameterValueOnMaterials(TEXT("Color"), FVector(0.055));
+    Marker->SetRelativeLocationAndRotation(Center + Forward * (CellSizeCm * 0.5 - 4),
+        FRotator(0, Forward.Rotation().Yaw, 45));
+    Marker->AddInstance(FTransform(FQuat::Identity, FVector::ZeroVector, FVector(0.07, 0.27, 0.27)));
+    for (double Side : {-36.0, 36.0})
+    {
+        Marker->AddInstance(FTransform(FQuat::Identity, FVector(0, Side, 0), FVector(0.06, 0.08, 0.8)));
+        Marker->AddInstance(FTransform(FQuat::Identity, FVector(0, 0, Side), FVector(0.06, 0.64, 0.08)));
+    }
+    Marker->RegisterComponent();
+
+    ExitLight = NewObject<UPointLightComponent>(this, TEXT("ExitLight"));
+    ExitLight->SetupAttachment(Walls);
+    ExitLight->SetMobility(EComponentMobility::Movable);
+    ExitLight->SetRelativeLocation(Center);
+    ExitLight->SetCastShadows(false);
+    ExitLight->SetIntensityUnits(ELightUnits::Candelas);
+    ExitLight->SetIntensity(12.f);
+    ExitLight->SetLightColor(FLinearColor(0.02f, 0.24f, 1.f));
+    ExitLight->SetAttenuationRadius(CellSizeCm);
+    ExitLight->RegisterComponent();
+
+    auto* Trigger = NewObject<UBoxComponent>(this, TEXT("ExitTrigger"));
+    Trigger->SetupAttachment(Walls);
+    Trigger->SetRelativeLocation(Center);
+    // Inset by slightly more than the capsule radius so the player must enter the cell.
+    Trigger->InitBoxExtent(FVector(65, 65, 100));
+    Trigger->SetCanEverAffectNavigation(false);
+    Trigger->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+    Trigger->SetCollisionResponseToAllChannels(ECR_Ignore);
+    Trigger->SetCollisionResponseToChannel(ECC_Pawn, ECR_Overlap);
+    Trigger->OnComponentBeginOverlap.AddDynamic(this, &AMazeActor::OnExitOverlap);
+    Trigger->RegisterComponent();
+}
+
+void AMazeActor::OnExitOverlap(UPrimitiveComponent* Trigger, AActor* OtherActor, UPrimitiveComponent* OtherComponent,
+    int32 OtherBodyIndex, bool bFromSweep, const FHitResult& SweepResult)
+{
+    const APawn* Pawn = Cast<APawn>(OtherActor);
+    if (Pawn && Pawn->IsPlayerControlled() && Trigger->IsCollisionEnabled())
+    {
+        Trigger->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        ExitLight->SetLightColor(FLinearColor(0.03f, 1.f, 0.12f));
+        UE_LOG(LogMazeActor, Display, TEXT("Maze exit reached"));
+    }
 }
 
 void AMazeActor::PlaceLights(const FMazeGrid& Grid)
