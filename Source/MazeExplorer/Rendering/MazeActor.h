@@ -8,6 +8,7 @@ struct FMazeLayout;
 class UInstancedStaticMeshComponent;
 class UMaterialInterface;
 class UPointLightComponent;
+class UStaticMesh;
 class UStaticMeshComponent;
 
 USTRUCT(BlueprintType)
@@ -141,6 +142,8 @@ private:
     };
 
     bool BuildMazeInternal(const FMazeGrid& Grid, TOptional<FIntPoint> Exit, TOptional<FMarkerPlacement> Start);
+    UMaterialInterface* CreateSurfaceMaterial();
+    void BuildSlabs(const FMazeGrid& Grid, UStaticMesh* Mesh, const FVector& MeshSize, UMaterialInterface* Surface);
     void PlaceLights(const FMazeGrid& Grid, const FVector& MeshSize);
     UPointLightComponent* PlaceMarker(EMarker Kind, const FMarkerPlacement& Placement, const FVector& MeshSize);
     void PlaceExitTrigger(FIntPoint Cell);

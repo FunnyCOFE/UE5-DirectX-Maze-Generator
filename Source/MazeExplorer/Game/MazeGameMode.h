@@ -20,7 +20,10 @@ struct MAZEEXPLORER_API FMazeLaunchOptions
     void Reset() { *this = FMazeLaunchOptions{}; }
 
     TOptional<int32> GetSizeOverride() const { return SizeOverride; }
-    TOptional<int32> GetSeed() const { return Seed; }
+    TOptional<int32> GetSeed() const
+    {
+        return SeedMode == ESeedMode::Fixed ? TOptional<int32>(FixedSeed) : TOptional<int32>();
+    }
     bool HasSeedOverride() const { return SeedMode != ESeedMode::Default; }
     bool HasInvalidSize() const { return bInvalidSize; }
     bool HasInvalidSeed() const { return SeedMode == ESeedMode::Invalid; }
@@ -35,10 +38,9 @@ struct MAZEEXPLORER_API FMazeLaunchOptions
 #endif
 
 private:
-    // An empty seed may mean inherit, explicitly random, or malformed input.
     enum class ESeedMode { Default, Random, Fixed, Invalid };
     ESeedMode SeedMode = ESeedMode::Default;
-    TOptional<int32> Seed;
+    int32 FixedSeed = 0;
     TOptional<int32> SizeOverride;
     bool bInvalidSize = false;
     bool bPreview = false;
@@ -52,7 +54,7 @@ struct FMazeResolvedLaunch
 };
 
 USTRUCT(BlueprintType)
-struct FMazeGenerationSettings
+struct MAZEEXPLORER_API FMazeGenerationSettings
 {
     GENERATED_BODY()
 
@@ -115,6 +117,8 @@ public:
     virtual AActor* FindPlayerStart_Implementation(AController* Player, const FString& IncomingName) override;
 
 private:
+    const TCHAR* CreateMaze(int32 Size);
+    const TCHAR* CreatePlayerStart();
     FMazeLayout Layout;
 
     UPROPERTY(Transient)

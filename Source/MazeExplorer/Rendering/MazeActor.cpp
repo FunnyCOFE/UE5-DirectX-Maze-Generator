@@ -1,5 +1,6 @@
 #include "Rendering/MazeActor.h"
 
+#include "Algo/Find.h"
 #include "Components/BoxComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/PointLightComponent.h"
@@ -106,17 +107,82 @@ static TOptional<FIntPoint> FindExitDirection(const FMazeGrid& Grid, FIntPoint E
 
 bool AMazeActor::BuildMaze(const FMazeLayout& Layout)
 {
-    const FIntPoint Behind = Layout.Start - Layout.FirstDirection;
-    if (Layout.Grid.GetCell(Behind.X, Behind.Y) != EMazeCell::Wall)
+    const FMazeGrid& Grid = Layout.Grid;
+    const FIntPoint Start = Layout.Start;
+    const FIntPoint Step = Layout.FirstDirection;
+    if (Grid.GetCell(Start.X, Start.Y) != EMazeCell::Open || Start == Layout.Exit ||
+        !Algo::Find(FMazeGrid::Directions, Step))
     {
         return false;
     }
-    return BuildMazeInternal(Layout.Grid, Layout.Exit, FMarkerPlacement{Layout.Start, Behind - Layout.Start});
+
+    const FIntPoint Forward = Start + Step;
+    const FIntPoint BackDirection(-Step.X, -Step.Y);
+    const FIntPoint Behind = Start + BackDirection;
+    if (Grid.GetCell(Forward.X, Forward.Y) != EMazeCell::Open || Grid.GetIndex(Behind.X, Behind.Y) == INDEX_NONE ||
+        Grid.GetCell(Behind.X, Behind.Y) != EMazeCell::Wall)
+    {
+        return false;
+    }
+    return BuildMazeInternal(Grid, Layout.Exit, FMarkerPlacement{Start, BackDirection});
 }
 
 bool AMazeActor::BuildMaze(const FMazeGrid& Grid, TOptional<FIntPoint> Exit)
 {
     return BuildMazeInternal(Grid, Exit, {});
+}
+
+UMaterialInterface* AMazeActor::CreateSurfaceMaterial()
+{
+    UMaterialInstanceDynamic* Surface = Walls->CreateDynamicMaterialInstance(0, SurfaceMaterial);
+    if (!Surface)
+    {
+        return nullptr;
+    }
+    const FVector Origin = GetActorLocation();
+    Surface->SetVectorParameterValue(TEXT("MazeOrigin"), FLinearColor(Origin.X, Origin.Y, Origin.Z));
+    Surface->SetVectorParameterValue(TEXT("MazeDimensions"),
+        FLinearColor(Geometry.CellSizeCm, Geometry.WallHeightCm, Lighting.FixtureWidthCm));
+    Surface->SetVectorParameterValue(TEXT("MazeFixture"), FLinearColor(Lighting.FixtureDepthCm, 0.f, 0.f));
+    Surface->SetVectorParameterValue(TEXT("MazeLampColor"), Lighting.Color);
+    return Surface;
+}
+
+struct FWallBuildTimes
+{
+    double InstancesMs;
+    double CollisionMs;
+};
+
+static FWallBuildTimes BuildWalls(UInstancedStaticMeshComponent& Walls, const TArray<FTransform>& Instances)
+{
+    // Populate the empty batch before creating its bodies. Otherwise the registered
+    // component inserts one body at a time inside AddInstances.
+    if (Walls.IsPhysicsStateCreated())
+    {
+        Walls.DestroyPhysicsState();
+    }
+    const double InstancesStart = FPlatformTime::Seconds();
+    Walls.AddInstances(Instances, /*bShouldReturnIndices=*/false);
+    const double CollisionStart = FPlatformTime::Seconds();
+    Walls.CreatePhysicsState(/*bAllowDeferral=*/false);
+    const double CollisionEnd = FPlatformTime::Seconds();
+    return {(CollisionStart - InstancesStart) * 1000.0, (CollisionEnd - CollisionStart) * 1000.0};
+}
+
+void AMazeActor::BuildSlabs(const FMazeGrid& Grid, UStaticMesh* Mesh, const FVector& MeshSize, UMaterialInterface* Surface)
+{
+    // Both slabs span the perimeter. Their inner faces meet the wall bases and tops.
+    const double ThicknessCm = Geometry.SlabThicknessCm;
+    const FVector Size(Grid.GetWidth() * Geometry.CellSizeCm, Grid.GetHeight() * Geometry.CellSizeCm, ThicknessCm);
+    for (UStaticMeshComponent* Slab : {Floor.Get(), Ceiling.Get()})
+    {
+        const double Z = Slab == Floor ? -ThicknessCm * 0.5 : Geometry.WallHeightCm + ThicknessCm * 0.5;
+        Slab->SetRelativeTransform(FTransform(FQuat::Identity,
+            FVector(Size.X * 0.5, Size.Y * 0.5, Z), Size / MeshSize));
+        Slab->SetStaticMesh(Mesh);
+        Slab->SetMaterial(0, Surface);
+    }
 }
 
 bool AMazeActor::BuildMazeInternal(const FMazeGrid& Grid, TOptional<FIntPoint> Exit, TOptional<FMarkerPlacement> Start)
@@ -141,40 +207,13 @@ bool AMazeActor::BuildMazeInternal(const FMazeGrid& Grid, TOptional<FIntPoint> E
         return false;
     }
     const TArray<FTransform> Instances = MakeWallTransforms(Grid, Geometry, MeshSize);
-    UMaterialInstanceDynamic* Surface = Walls->CreateDynamicMaterialInstance(0, SurfaceMaterial);
+    UMaterialInterface* Surface = CreateSurfaceMaterial();
     if (!Surface)
     {
         return false;
     }
-    const FVector Origin = GetActorLocation();
-    Surface->SetVectorParameterValue(TEXT("MazeOrigin"), FLinearColor(Origin.X, Origin.Y, Origin.Z));
-    Surface->SetVectorParameterValue(TEXT("MazeDimensions"),
-        FLinearColor(Geometry.CellSizeCm, Geometry.WallHeightCm, Lighting.FixtureWidthCm));
-    Surface->SetVectorParameterValue(TEXT("MazeFixture"), FLinearColor(Lighting.FixtureDepthCm, 0.f, 0.f));
-    Surface->SetVectorParameterValue(TEXT("MazeLampColor"), Lighting.Color);
-    // Populate the empty batch before creating its bodies. Otherwise the registered
-    // component inserts one body at a time inside AddInstances.
-    if (Walls->IsPhysicsStateCreated())
-    {
-        Walls->DestroyPhysicsState();
-    }
-    const double InstancesStart = FPlatformTime::Seconds();
-    Walls->AddInstances(Instances, /*bShouldReturnIndices=*/false);
-    const double CollisionStart = FPlatformTime::Seconds();
-    Walls->CreatePhysicsState(/*bAllowDeferral=*/false);
-    const double CollisionEnd = FPlatformTime::Seconds();
-
-    // Both slabs span the perimeter. Their inner faces meet the wall bases and tops.
-    const double ThicknessCm = Geometry.SlabThicknessCm;
-    const FVector Size(Grid.GetWidth() * Geometry.CellSizeCm, Grid.GetHeight() * Geometry.CellSizeCm, ThicknessCm);
-    for (UStaticMeshComponent* Slab : {Floor.Get(), Ceiling.Get()})
-    {
-        const double Z = Slab == Floor ? -ThicknessCm * 0.5 : Geometry.WallHeightCm + ThicknessCm * 0.5;
-        Slab->SetRelativeTransform(FTransform(FQuat::Identity,
-            FVector(Size.X * 0.5, Size.Y * 0.5, Z), Size / MeshSize));
-        Slab->SetStaticMesh(Mesh);
-        Slab->SetMaterial(0, Surface);
-    }
+    const FWallBuildTimes Times = BuildWalls(*Walls, Instances);
+    BuildSlabs(Grid, Mesh, MeshSize, Surface);
     Fixtures->SetStaticMesh(Mesh);
     Fixtures->SetMaterial(0, Surface);
     const double LightsStart = FPlatformTime::Seconds();
@@ -182,8 +221,7 @@ bool AMazeActor::BuildMazeInternal(const FMazeGrid& Grid, TOptional<FIntPoint> E
     const double LightsEnd = FPlatformTime::Seconds();
     UE_LOG(LogMazeActor, Display,
         TEXT("Maze construction CPU: walls=%d lamps=%d wallInstances=%.4f ms wallCollision=%.4f ms ceilingLighting=%.4f ms"),
-        Instances.Num(), Fixtures->GetInstanceCount(), (CollisionStart - InstancesStart) * 1000.0,
-        (CollisionEnd - CollisionStart) * 1000.0, (LightsEnd - LightsStart) * 1000.0);
+        Instances.Num(), Fixtures->GetInstanceCount(), Times.InstancesMs, Times.CollisionMs, (LightsEnd - LightsStart) * 1000.0);
     if (Exit)
     {
         ExitLight = PlaceMarker(EMarker::Exit, {*Exit, *ExitDirection}, MeshSize);

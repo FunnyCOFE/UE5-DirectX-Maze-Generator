@@ -73,6 +73,8 @@ struct Submission
     ComPtr<ID3D12CommandAllocator> Allocator;
     ComPtr<ID3D12GraphicsCommandList> List;
     ComPtr<ID3D12Fence> Fence;
+    ComPtr<ID3D12Device> Device;
+    bool NeedsSignal = false;
 };
 
 // No detached callbacks into an unloaded game module. A permanently stalled
@@ -81,62 +83,79 @@ static std::atomic<bool> HasDeferred = false;
 static std::mutex DeferredMutex;
 static std::vector<Submission*> Deferred;
 
-bool CollectFinishedCopies()
+// Only a renderer worker retries queue operations. The HUD just polls completed fences.
+static HRESULT CollectCopies(ID3D12Device* RetryDevice)
 {
     if (!HasDeferred.load())
-        return true;
+        return S_OK;
 
+    HRESULT Status = S_OK;
     const std::lock_guard<std::mutex> Guard(DeferredMutex);
-    std::erase_if(Deferred, [](Submission* Copy)
+    std::erase_if(Deferred, [&](Submission* Copy)
     {
-        if (Copy->Fence->GetCompletedValue() == 0)
+        if (Copy->Fence->GetCompletedValue() != 0)
+        {
+            delete Copy;
+            return true;
+        }
+        if (RetryDevice && Copy->Device.Get() != RetryDevice)
             return false;
-        delete Copy;
-        return true;
+
+        // A failed Signal did not enqueue a marker. Retry on the original queue,
+        // after its submitted commands. Never signal from the CPU to fake completion.
+        if (RetryDevice && Copy->NeedsSignal)
+        {
+            const HRESULT Result = Copy->Queue->Signal(Copy->Fence.Get(), 1);
+            Copy->NeedsSignal = FAILED(Result);
+            if (FAILED(Result))
+                Status = Result;
+        }
+        if (SUCCEEDED(Status))
+            Status = DXGI_ERROR_WAS_STILL_DRAWING;
+        return false;
     });
     HasDeferred.store(!Deferred.empty());
-    return Deferred.empty();
+    return Status;
+}
+
+bool CollectFinishedCopies()
+{
+    return SUCCEEDED(CollectCopies(nullptr));
 }
 
 #define MAP_DX_CHECK(Call) do { const HRESULT Result = (Call); if (FAILED(Result)) return Result; } while (false)
 
-long Render(ID3D12Device* Device, unsigned Side, const std::vector<Instance>& Cells,
-    const Palette& Colors, std::vector<uint8_t>& RGBA)
+struct GridConstants
 {
-    if (!Device || !Side || Cells.empty() || Cells.size() > UINT_MAX / sizeof(Instance))
-        return E_INVALIDARG;
+    Color Passage, Start, Exit, Diamond;
+    float DiamondRadius, Side;
+};
+constexpr DXGI_FORMAT Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+constexpr UINT Pitch = Resolution * 4;
+static_assert(Pitch % D3D12_TEXTURE_DATA_PITCH_ALIGNMENT == 0);
+constexpr UINT ConstantCount = sizeof(GridConstants) / sizeof(float);
 
-    if (!CollectFinishedCopies())
-        return DXGI_ERROR_WAS_STILL_DRAWING;
-
-    std::unique_ptr<Submission> Copy = std::make_unique<Submission>();
+static HRESULT CreatePipeline(ID3D12Device* Device, Submission& Copy)
+{
     ComPtr<ID3DBlob> VS, PS, Signature;
     MAP_DX_CHECK(D3DCompile(Shader, sizeof(Shader) - 1, nullptr, nullptr, nullptr, "VS", "vs_5_0", 0, 0, &VS, nullptr));
     MAP_DX_CHECK(D3DCompile(Shader, sizeof(Shader) - 1, nullptr, nullptr, nullptr, "PS", "ps_5_0", 0, 0, &PS, nullptr));
     D3D12_ROOT_PARAMETER Scale{};
     Scale.ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-    struct GridConstants
-    {
-        Color Passage, Start, Exit, Diamond;
-        float DiamondRadius, Side;
-    };
-    const GridConstants Grid{Colors.Passage, Colors.Start, Colors.Exit, Colors.Diamond,
-        Colors.DiamondRadius, static_cast<float>(Side)};
-    Scale.Constants.Num32BitValues = sizeof(Grid) / sizeof(float);
+    Scale.Constants.Num32BitValues = ConstantCount;
     Scale.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
     const D3D12_ROOT_SIGNATURE_DESC RootDesc = {1, &Scale, 0, nullptr,
         D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT};
     MAP_DX_CHECK(D3D12SerializeRootSignature(&RootDesc, D3D_ROOT_SIGNATURE_VERSION_1, &Signature, nullptr));
     MAP_DX_CHECK(Device->CreateRootSignature(0, Signature->GetBufferPointer(), Signature->GetBufferSize(),
-        IID_PPV_ARGS(&Copy->Root)));
+        IID_PPV_ARGS(&Copy.Root)));
 
     const D3D12_INPUT_ELEMENT_DESC Input[] = {
         {"CELL", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 0, D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, 1},
         {"KIND", 0, DXGI_FORMAT_R32_UINT, 0, 8, D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, 1}
     };
-    constexpr DXGI_FORMAT Format = DXGI_FORMAT_R8G8B8A8_UNORM;
     D3D12_GRAPHICS_PIPELINE_STATE_DESC Pipeline{};
-    Pipeline.pRootSignature = Copy->Root.Get();
+    Pipeline.pRootSignature = Copy.Root.Get();
     Pipeline.InputLayout = {Input, 2};
     Pipeline.VS = {VS->GetBufferPointer(), VS->GetBufferSize()};
     Pipeline.PS = {PS->GetBufferPointer(), PS->GetBufferSize()};
@@ -149,8 +168,12 @@ long Render(ID3D12Device* Device, unsigned Side, const std::vector<Instance>& Ce
     Pipeline.NumRenderTargets = 1;
     Pipeline.RTVFormats[0] = Format;
     Pipeline.SampleDesc.Count = 1;
-    MAP_DX_CHECK(Device->CreateGraphicsPipelineState(&Pipeline, IID_PPV_ARGS(&Copy->PSO)));
+    MAP_DX_CHECK(Device->CreateGraphicsPipelineState(&Pipeline, IID_PPV_ARGS(&Copy.PSO)));
+    return S_OK;
+}
 
+static HRESULT CreateResources(ID3D12Device* Device, Submission& Copy, const std::vector<Instance>& Cells)
+{
     D3D12_RESOURCE_DESC Desc{};
     Desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
     Desc.Width = Desc.Height = Resolution;
@@ -162,11 +185,11 @@ long Render(ID3D12Device* Device, unsigned Side, const std::vector<Instance>& Ce
     Heap.Type = D3D12_HEAP_TYPE_DEFAULT;
     Heap.CreationNodeMask = Heap.VisibleNodeMask = 1;
     MAP_DX_CHECK(Device->CreateCommittedResource(&Heap, D3D12_HEAP_FLAG_NONE, &Desc,
-        D3D12_RESOURCE_STATE_RENDER_TARGET, nullptr, IID_PPV_ARGS(&Copy->Target)));
+        D3D12_RESOURCE_STATE_RENDER_TARGET, nullptr, IID_PPV_ARGS(&Copy.Target)));
     const D3D12_DESCRIPTOR_HEAP_DESC RTVDesc = {D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 1, D3D12_DESCRIPTOR_HEAP_FLAG_NONE, 0};
-    MAP_DX_CHECK(Device->CreateDescriptorHeap(&RTVDesc, IID_PPV_ARGS(&Copy->RTVHeap)));
-    const D3D12_CPU_DESCRIPTOR_HANDLE RTV = Copy->RTVHeap->GetCPUDescriptorHandleForHeapStart();
-    Device->CreateRenderTargetView(Copy->Target.Get(), nullptr, RTV);
+    MAP_DX_CHECK(Device->CreateDescriptorHeap(&RTVDesc, IID_PPV_ARGS(&Copy.RTVHeap)));
+    const D3D12_CPU_DESCRIPTOR_HANDLE RTV = Copy.RTVHeap->GetCPUDescriptorHandleForHeapStart();
+    Device->CreateRenderTargetView(Copy.Target.Get(), nullptr, RTV);
 
     const UINT Bytes = static_cast<UINT>(Cells.size() * sizeof(Instance));
     Desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
@@ -177,67 +200,106 @@ long Render(ID3D12Device* Device, unsigned Side, const std::vector<Instance>& Ce
     Desc.Flags = D3D12_RESOURCE_FLAG_NONE;
     Heap.Type = D3D12_HEAP_TYPE_UPLOAD;
     MAP_DX_CHECK(Device->CreateCommittedResource(&Heap, D3D12_HEAP_FLAG_NONE, &Desc,
-        D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&Copy->Upload)));
+        D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&Copy.Upload)));
     void* Data = nullptr;
     const D3D12_RANGE Empty{0, 0};
-    MAP_DX_CHECK(Copy->Upload->Map(0, &Empty, &Data));
+    MAP_DX_CHECK(Copy.Upload->Map(0, &Empty, &Data));
     std::memcpy(Data, Cells.data(), Bytes);
-    Copy->Upload->Unmap(0, nullptr);
-    constexpr UINT Pitch = Resolution * 4;
-    static_assert(Pitch % D3D12_TEXTURE_DATA_PITCH_ALIGNMENT == 0);
+    Copy.Upload->Unmap(0, nullptr);
     Desc.Width = Pitch * Resolution;
     Heap.Type = D3D12_HEAP_TYPE_READBACK;
     MAP_DX_CHECK(Device->CreateCommittedResource(&Heap, D3D12_HEAP_FLAG_NONE, &Desc,
-        D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&Copy->Readback)));
+        D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&Copy.Readback)));
+    return S_OK;
+}
 
+static HRESULT RecordCommands(ID3D12Device* Device, Submission& Copy, UINT Count, unsigned Side, const Palette& Colors)
+{
     // Own the queue, list and resources. No engine state or frame buffers are modified.
     const D3D12_COMMAND_QUEUE_DESC QueueDesc{};
-    MAP_DX_CHECK(Device->CreateCommandQueue(&QueueDesc, IID_PPV_ARGS(&Copy->Queue)));
-    MAP_DX_CHECK(Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&Copy->Fence)));
-    MAP_DX_CHECK(Device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&Copy->Allocator)));
-    MAP_DX_CHECK(Device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, Copy->Allocator.Get(),
-        Copy->PSO.Get(), IID_PPV_ARGS(&Copy->List)));
+    MAP_DX_CHECK(Device->CreateCommandQueue(&QueueDesc, IID_PPV_ARGS(&Copy.Queue)));
+    MAP_DX_CHECK(Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&Copy.Fence)));
+    MAP_DX_CHECK(Device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&Copy.Allocator)));
+    MAP_DX_CHECK(Device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, Copy.Allocator.Get(),
+        Copy.PSO.Get(), IID_PPV_ARGS(&Copy.List)));
+    const GridConstants Grid{Colors.Passage, Colors.Start, Colors.Exit, Colors.Diamond,
+        Colors.DiamondRadius, static_cast<float>(Side)};
+    const D3D12_CPU_DESCRIPTOR_HANDLE RTV = Copy.RTVHeap->GetCPUDescriptorHandleForHeapStart();
+    const UINT Bytes = Count * sizeof(Instance);
     const D3D12_VIEWPORT Viewport{0.f, 0.f, Resolution, Resolution, 0.f, 1.f};
     const D3D12_RECT Scissor{0, 0, Resolution, Resolution};
     const float Background[] = {Colors.Background.R, Colors.Background.G, Colors.Background.B, Colors.Background.A};
-    const D3D12_VERTEX_BUFFER_VIEW Instances{Copy->Upload->GetGPUVirtualAddress(), Bytes, sizeof(Instance)};
-    Copy->List->SetGraphicsRootSignature(Copy->Root.Get());
-    Copy->List->SetGraphicsRoot32BitConstants(0, Scale.Constants.Num32BitValues, &Grid, 0);
-    Copy->List->RSSetViewports(1, &Viewport);
-    Copy->List->RSSetScissorRects(1, &Scissor);
-    Copy->List->OMSetRenderTargets(1, &RTV, FALSE, nullptr);
-    Copy->List->ClearRenderTargetView(RTV, Background, 0, nullptr);
-    Copy->List->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
-    Copy->List->IASetVertexBuffers(0, 1, &Instances);
-    Copy->List->DrawInstanced(4, static_cast<UINT>(Cells.size()), 0, 0);
+    const D3D12_VERTEX_BUFFER_VIEW Instances{Copy.Upload->GetGPUVirtualAddress(), Bytes, sizeof(Instance)};
+    Copy.List->SetGraphicsRootSignature(Copy.Root.Get());
+    Copy.List->SetGraphicsRoot32BitConstants(0, ConstantCount, &Grid, 0);
+    Copy.List->RSSetViewports(1, &Viewport);
+    Copy.List->RSSetScissorRects(1, &Scissor);
+    Copy.List->OMSetRenderTargets(1, &RTV, FALSE, nullptr);
+    Copy.List->ClearRenderTargetView(RTV, Background, 0, nullptr);
+    Copy.List->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+    Copy.List->IASetVertexBuffers(0, 1, &Instances);
+    Copy.List->DrawInstanced(4, Count, 0, 0);
 
     D3D12_RESOURCE_BARRIER Barrier{};
     Barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-    Barrier.Transition = {Copy->Target.Get(), 0, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE};
-    Copy->List->ResourceBarrier(1, &Barrier);
+    Barrier.Transition = {Copy.Target.Get(), 0, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE};
+    Copy.List->ResourceBarrier(1, &Barrier);
     D3D12_TEXTURE_COPY_LOCATION Src{}, Dst{};
-    Src.pResource = Copy->Target.Get();
+    Src.pResource = Copy.Target.Get();
     Src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-    Dst.pResource = Copy->Readback.Get();
+    Dst.pResource = Copy.Readback.Get();
     Dst.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
     Dst.PlacedFootprint.Footprint = {Format, Resolution, Resolution, 1, Pitch};
-    Copy->List->CopyTextureRegion(&Dst, 0, 0, 0, &Src, nullptr);
-    MAP_DX_CHECK(Copy->List->Close());
+    Copy.List->CopyTextureRegion(&Dst, 0, 0, 0, &Src, nullptr);
+    return Copy.List->Close();
+}
+
+#ifdef MAZE_MAP_TEST
+bool FailNextSignal = false;
+#endif
+
+static HRESULT SubmitAndWait(ID3D12Device* Device, std::unique_ptr<Submission>& Copy)
+{
     ID3D12CommandList* Commands[] = {Copy->List.Get()};
     Copy->Queue->ExecuteCommandLists(1, Commands);
     constexpr unsigned CopyTimeoutMs = 2000;
+#ifdef MAZE_MAP_TEST
+    HRESULT Status = FailNextSignal ? E_FAIL : Copy->Queue->Signal(Copy->Fence.Get(), 1);
+    FailNextSignal = false;
+#else
     HRESULT Status = Copy->Queue->Signal(Copy->Fence.Get(), 1);
+#endif
+    Copy->NeedsSignal = FAILED(Status);
     if (SUCCEEDED(Status))
         Status = WaitForCopy(*Copy->Fence.Get(), CopyTimeoutMs);
 
     MAP_DX_CHECK(Device->GetDeviceRemovedReason());
     if (FAILED(Status))
     {
+        Copy->Device = Device;
         const std::lock_guard<std::mutex> Guard(DeferredMutex);
         Deferred.push_back(Copy.release());
         HasDeferred.store(true);
         return Status;
     }
+    return S_OK;
+}
+
+long Render(ID3D12Device* Device, unsigned Side, const std::vector<Instance>& Cells,
+    const Palette& Colors, std::vector<uint8_t>& RGBA)
+{
+    if (!Device || !Side || Cells.empty() || Cells.size() > UINT_MAX / sizeof(Instance))
+        return E_INVALIDARG;
+
+    MAP_DX_CHECK(CollectCopies(Device));
+    std::unique_ptr<Submission> Copy = std::make_unique<Submission>();
+    MAP_DX_CHECK(CreatePipeline(Device, *Copy));
+    MAP_DX_CHECK(CreateResources(Device, *Copy, Cells));
+    MAP_DX_CHECK(RecordCommands(Device, *Copy, static_cast<UINT>(Cells.size()), Side, Colors));
+    MAP_DX_CHECK(SubmitAndWait(Device, Copy));
+
+    void* Data = nullptr;
+    const D3D12_RANGE Empty{0, 0};
     MAP_DX_CHECK(Copy->Readback->Map(0, nullptr, &Data));
     uint8_t* Pixels = static_cast<uint8_t*>(Data);
     RGBA.assign(Pixels, Pixels + Pitch * Resolution);

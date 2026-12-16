@@ -4,6 +4,7 @@
 
 #include "Editor.h"
 #include "Engine/World.h"
+#include "GameFramework/WorldSettings.h"
 #include "Misc/AutomationTest.h"
 #include "Tests/AutomationCommon.h"
 #include "Tests/AutomationEditorCommon.h"
@@ -14,6 +15,34 @@
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMazeToolbarTest, "MazeExplorer.Editor.PlayToolbar",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+static void CheckSeedCommits(FAutomationTestBase& Test, ISlateEditableTextWidget& Field, FMazeLaunchOptions& Options)
+{
+    Field.OnTextCommitted(FText::GetEmpty(), ETextCommit::OnUserMovedFocus);
+    Test.TestFalse(TEXT("Leaving Default untouched preserves the Blueprint seed"), Options.HasSeedOverride());
+    Field.OnTextCommitted(FText::FromString(TEXT("-42")), ETextCommit::OnUserMovedFocus);
+    Test.TestTrue(TEXT("Editing on focus loss selects a fixed seed"), Options.HasSeedOverride() && Options.GetSeed() == -42);
+    Field.OnTextCommitted(FText::GetEmpty(), ETextCommit::OnUserMovedFocus);
+    Test.TestTrue(TEXT("Clearing a fixed seed selects random"), Options.HasSeedOverride() && !Options.GetSeed());
+    Options.Reset();
+    Field.OnTextCommitted(FText::GetEmpty(), ETextCommit::OnEnter);
+    Test.TestTrue(TEXT("Enter on an empty field explicitly selects random"), Options.HasSeedOverride() && !Options.GetSeed());
+}
+
+static void CheckSizeSlider(FAutomationTestBase& Test, SSlider& Slider, SWidget& Controls, FMazeLaunchOptions& Options)
+{
+    AWorldSettings* Settings = GEditor->GetEditorWorldContext().World()->GetWorldSettings();
+    TGuardValue<TSubclassOf<AGameModeBase>> RestoreMode(Settings->DefaultGameMode, AMazeGameMode::StaticClass());
+    TGuardValue<int32> RestoreSize(GetMutableDefault<AMazeGameMode>()->Generation.Size, 53);
+    Controls.SlatePrepass(1.f);
+    Test.TestEqual(TEXT("Size thumb follows the class default"), Slider.GetValue(), 53.f);
+    Test.TestFalse(TEXT("Reading size preserves inheritance"), Options.GetSizeOverride().IsSet());
+    const FGeometry Geometry = FGeometry::MakeRoot(FVector2f(120.f, 20.f), FSlateLayoutTransform());
+    const FVector2f Point(60.f, 10.f);
+    Slider.OnMouseButtonDown(Geometry, FPointerEvent(0, Point, Point, {}, EKeys::LeftMouseButton, 0, {}));
+    Test.TestTrue(TEXT("Click on resting thumb selects an explicit size"), Options.GetSizeOverride() == 53);
+    Options.Reset();
+}
 
 bool FMazeToolbarTest::RunTest(const FString& Parameters)
 {
@@ -49,15 +78,8 @@ bool FMazeToolbarTest::RunTest(const FString& Parameters)
         return false;
     }
 
-    SeedField->OnTextCommitted(FText::GetEmpty(), ETextCommit::OnUserMovedFocus);
-    TestFalse(TEXT("Leaving Default untouched preserves the Blueprint seed"), Options.HasSeedOverride());
-    SeedField->OnTextCommitted(FText::FromString(TEXT("-42")), ETextCommit::OnUserMovedFocus);
-    TestTrue(TEXT("Editing on focus loss selects a fixed seed"), Options.HasSeedOverride() && Options.GetSeed() == -42);
-    SeedField->OnTextCommitted(FText::GetEmpty(), ETextCommit::OnUserMovedFocus);
-    TestTrue(TEXT("Clearing a fixed seed selects random"), Options.HasSeedOverride() && !Options.GetSeed());
-    Options.Reset();
-    SeedField->OnTextCommitted(FText::GetEmpty(), ETextCommit::OnEnter);
-    TestTrue(TEXT("Enter on an empty field explicitly selects random"), Options.HasSeedOverride() && !Options.GetSeed());
+    CheckSizeSlider(*this, *static_cast<SSlider*>(Sliders[0]), Controls.Get(), Options);
+    CheckSeedCommits(*this, *SeedField, Options);
 
     const FGeometry Geometry = FGeometry::MakeRoot(FVector2f(120.f, 20.f), FSlateLayoutTransform());
     const TFunction<void(float)> ClickBoth = [&](float X)
@@ -83,14 +105,15 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMazePIETest, "MazeExplorer.Boot.PIE",
 
 bool FMazePIETest::RunTest(const FString& Parameters)
 {
+    const FMazeLaunchOptions Overrides = FMazeLaunchOptions::EditorOptions();
     for (int32 Session = 0; Session < 2; ++Session)
     {
         ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
         ADD_LATENT_AUTOMATION_COMMAND(FUntilCommand([] {
             return GEditor->PlayWorld && GEditor->PlayWorld->GetTimeSeconds() > 0.5;
         }, [this] { AddError(TEXT("PIE did not start")); return true; }, 30.f));
-        ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this] {
-            MazeTests::CheckMazeWorld(*this, GEditor->PlayWorld, /*bCompleteMaze=*/true);
+        ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, Overrides] {
+            MazeTests::CheckMazeWorld(*this, GEditor->PlayWorld, /*bCompleteMaze=*/true, Overrides);
             return true;
         }));
         ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());

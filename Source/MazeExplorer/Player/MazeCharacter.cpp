@@ -85,6 +85,22 @@ void AMazeCharacter::UnPossessed()
     Super::UnPossessed();
 }
 
+FKey AMazeCharacter::GetMapKey() const
+{
+    if (!InputContext || !ToggleMapAction)
+    {
+        return {};
+    }
+    for (const auto& Mapping : InputContext->GetMappings())
+    {
+        if (Mapping.Action == ToggleMapAction)
+        {
+            return Mapping.Key;
+        }
+    }
+    return {};
+}
+
 void AMazeCharacter::ToggleMap()
 {
     const APlayerController* Player = Cast<APlayerController>(GetController());

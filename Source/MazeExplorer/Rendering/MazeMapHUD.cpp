@@ -2,7 +2,7 @@
 
 #include "Async/Async.h"
 #include "Engine/Canvas.h"
-#include "InputMappingContext.h"
+#include "InputCoreTypes.h"
 #include "Player/MazeCharacter.h"
 #include "Engine/Texture2D.h"
 #include "Engine/World.h"
@@ -40,6 +40,43 @@ static MazeMapD3D12::Color ToMapColor(FColor Color)
 }
 #endif
 
+#if PLATFORM_WINDOWS
+static std::vector<MazeMapD3D12::Instance> CollectMapCells(const FMazeLayout& Layout, int32 Side)
+{
+    std::vector<MazeMapD3D12::Instance> Cells;
+    Cells.reserve(Side * Side / 2);
+    for (int32 Y = 0; Y < Side; ++Y)
+    {
+        for (int32 X = 0; X < Side; ++X)
+        {
+            if (Layout.Grid.GetCell(X, Y) != EMazeCell::Open)
+            {
+                continue;
+            }
+            using MazeMapD3D12::Tile;
+            const FIntPoint Cell(X, Y);
+            Cells.push_back({float(X), float(Y),
+                Cell == Layout.Start ? Tile::Start : Cell == Layout.Exit ? Tile::Exit : Tile::Passage});
+        }
+    }
+    return Cells;
+}
+
+static std::vector<uint8> RenderMazeMap(ID3D12Device* Device, int32 Side,
+    const MazeMapD3D12::Palette& Colors, const std::vector<MazeMapD3D12::Instance>& Cells)
+{
+    std::vector<uint8> Pixels;
+    const long Result = MazeMapD3D12::Render(Device, Side, Cells, Colors, Pixels);
+    if (FAILED(Result))
+    {
+        UE_LOG(LogMazeMap, Warning, TEXT("D3D12 map failed (HRESULT 0x%08x)"), uint32(Result));
+        return std::vector<uint8>();
+    }
+    UE_LOG(LogMazeMap, Display, TEXT("D3D12 map rendered %d cells in one DrawInstanced"), int32(Cells.size()));
+    return Pixels;
+}
+#endif
+
 void AMazeMapHUD::ToggleMap()
 {
     if (MapTexture || Pending.IsValid())
@@ -63,22 +100,7 @@ void AMazeMapHUD::ToggleMap()
     const FMazeLayout& Layout = Mode->GetLayout();
     Side = Layout.Grid.GetWidth();
     MapTitle = FString::Printf(TEXT("DX12    /    %d x %d"), Side, Side);
-    std::vector<MazeMapD3D12::Instance> Cells;
-    Cells.reserve(Side * Side / 2);
-    for (int32 Y = 0; Y < Side; ++Y)
-    {
-        for (int32 X = 0; X < Side; ++X)
-        {
-            if (Layout.Grid.GetCell(X, Y) != EMazeCell::Open)
-            {
-                continue;
-            }
-            using MazeMapD3D12::Tile;
-            const FIntPoint Cell(X, Y);
-            Cells.push_back({float(X), float(Y),
-                Cell == Layout.Start ? Tile::Start : Cell == Layout.Exit ? Tile::Exit : Tile::Passage});
-        }
-    }
+    std::vector<MazeMapD3D12::Instance> Cells = CollectMapCells(Layout, Side);
     TRefCountPtr<ID3D12Device> Device(GetID3D12DynamicRHI()->RHIGetDevice(0));
 
     const MazeMapD3D12::Palette Colors{ToMapColor(MapSettings.BackgroundColor), ToMapColor(MapSettings.PassageColor),
@@ -88,15 +110,7 @@ void AMazeMapHUD::ToggleMap()
     // discard the future without ever waiting on the game thread.
     Pending = Async(EAsyncExecution::ThreadPool, [Device, Size = Side, Colors, Cells = MoveTemp(Cells)]
     {
-        std::vector<uint8> Pixels;
-        const long Result = MazeMapD3D12::Render(Device.GetReference(), Size, Cells, Colors, Pixels);
-        if (FAILED(Result))
-        {
-            UE_LOG(LogMazeMap, Warning, TEXT("D3D12 map failed (HRESULT 0x%08x)"), uint32(Result));
-            return std::vector<uint8>();
-        }
-        UE_LOG(LogMazeMap, Display, TEXT("D3D12 map rendered %d cells in one DrawInstanced"), int32(Cells.size()));
-        return Pixels;
+        return RenderMazeMap(Device.GetReference(), Size, Colors, Cells);
     });
     bVisible = true;
 #else
@@ -104,12 +118,8 @@ void AMazeMapHUD::ToggleMap()
 #endif
 }
 
-void AMazeMapHUD::DrawHUD()
+void AMazeMapHUD::UpdateMapTexture()
 {
-    Super::DrawHUD();
-#if PLATFORM_WINDOWS
-    MazeMapD3D12::CollectFinishedCopies();
-#endif
     if (Pending.IsValid() && Pending.IsReady())
     {
         const std::vector<uint8> Pixels = Pending.Consume();
@@ -131,6 +141,26 @@ void AMazeMapHUD::DrawHUD()
         MapTexture->Filter = TF_Bilinear;
         MapTexture->UpdateResource();
     }
+}
+
+float FMazeMapSettings::FitToCanvas(FIntPoint CanvasSize, float& Left, float& Top) const
+{
+    Top = FMath::Max(TopMargin, HeaderHeight);
+    const float Right = CanvasSize.X - FMath::Max(RightMargin, Border);
+    const float Available = FMath::Min(Right - Border, CanvasSize.Y - Top - Border);
+    const float Requested = FMath::RoundToFloat(FMath::Min(CanvasSize.X, CanvasSize.Y) * ScreenFraction);
+    const float Size = FMath::Max(0.f, FMath::Min(Requested, Available));
+    Left = Right - Size;
+    return Size;
+}
+
+void AMazeMapHUD::DrawHUD()
+{
+    Super::DrawHUD();
+#if PLATFORM_WINDOWS
+    MazeMapD3D12::CollectFinishedCopies();
+#endif
+    UpdateMapTexture();
     if (!GetVisibleMap() || !Canvas || !PlayerOwner)
     {
         return;
@@ -143,28 +173,47 @@ void AMazeMapHUD::DrawHUD()
     {
         return;
     }
+    float Left, Top;
+    const float Size = MapSettings.FitToCanvas({Canvas->SizeX, Canvas->SizeY}, Left, Top);
+    if (Size < 1.f)
+    {
+        return;
+    }
+    DrawMapFrame(*Pawn, Left, Top, Size);
+    DrawMapArrow(*Pawn, *Maze, Left, Top, Size);
+}
+
+void AMazeMapHUD::DrawMapFrame(const APawn& Pawn, float Left, float Top, float Size)
+{
     const FMazeMapSettings& Style = MapSettings;
-    const float Size = FMath::RoundToFloat(FMath::Min(Canvas->SizeX, Canvas->SizeY) * Style.ScreenFraction);
-    const float Left = Canvas->SizeX - Size - Style.RightMargin;
-    const float Top = Style.TopMargin;
-    constexpr float HeaderHeight = 26.f;
+    constexpr float HeaderHeight = FMazeMapSettings::HeaderHeight;
     constexpr float AccentWidth = 3.f;
     constexpr float TextInset = 6.f;
     const float HeaderTop = Top - HeaderHeight;
     const float TextTop = HeaderTop + Style.Border;
     DrawRect(Style.FrameColor, Left - Style.Border, HeaderTop,
         Size + 2.f * Style.Border, Size + HeaderHeight + Style.Border);
+    DrawTextureSimple(MapTexture, Left, Top, Size / MazeMapD3D12::Resolution);
+    float Width, Height;
+    GetTextSize(MapTitle, Width, Height);
+    if (Width + 2.f * TextInset > Size || Height + Style.Border > HeaderHeight)
+    {
+        return;
+    }
     DrawRect(Style.TextColor, Left - Style.Border, HeaderTop, AccentWidth, HeaderHeight - Style.Border);
     DrawText(MapTitle, Style.TextColor, Left + TextInset, TextTop);
     if (Size > Style.MinHintSize)
     {
-        DrawMapHint(*Pawn, Left + Size - TextInset, TextTop);
+        DrawMapHint(Pawn, Left + Size - TextInset, TextTop);
     }
-    DrawTextureSimple(MapTexture, Left, Top, Size / MazeMapD3D12::Resolution);
+}
 
-    const FTransform& Transform = Maze->GetActorTransform();
-    const FVector Position = Transform.InverseTransformPosition(Pawn->GetActorLocation());
-    const double PixelsPerCm = Size / (Side * Maze->Geometry.CellSizeCm);
+void AMazeMapHUD::DrawMapArrow(const APawn& Pawn, const AMazeActor& Maze, float Left, float Top, float Size)
+{
+    const FMazeMapSettings& Style = MapSettings;
+    const FTransform& Transform = Maze.GetActorTransform();
+    const FVector Position = Transform.InverseTransformPosition(Pawn.GetActorLocation());
+    const double PixelsPerCm = Size / (Side * Maze.Geometry.CellSizeCm);
     const FVector2D Center = FVector2D(Left, Top) + FVector2D(Position) * PixelsPerCm;
     const double Yaw = PlayerOwner->GetControlRotation().Yaw - Transform.Rotator().Yaw;
     const FVector2D Forward = FVector2D(1.0, 0.0).GetRotated(Yaw);
@@ -187,19 +236,8 @@ void AMazeMapHUD::DrawHUD()
 static FString FindMapHint(const APawn& Pawn)
 {
     const AMazeCharacter* Character = Cast<AMazeCharacter>(&Pawn);
-    if (!Character || !Character->InputContext || !Character->ToggleMapAction)
-    {
-        return {};
-    }
-
-    for (const auto& Mapping : Character->InputContext->GetMappings())
-    {
-        if (Mapping.Action == Character->ToggleMapAction)
-        {
-            return FString::Printf(TEXT("[%s]"), *Mapping.Key.GetDisplayName().ToString());
-        }
-    }
-    return {};
+    const FKey Key = Character ? Character->GetMapKey() : FKey();
+    return Key.IsValid() ? FString::Printf(TEXT("[%s]"), *Key.GetDisplayName().ToString()) : FString();
 }
 
 void AMazeMapHUD::DrawMapHint(const APawn& Pawn, float RightEdge, float Top)

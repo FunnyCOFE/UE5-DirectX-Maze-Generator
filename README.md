@@ -41,15 +41,15 @@ The [native renderer](Source/MazeExplorer/Rendering/MazeMapD3D12.cpp) uses stand
 
 Ending play does not wait for the minimap. The worker holds its own device reference and gives the copy fence two seconds to complete. On timeout, the map stays hidden. The renderer keeps outstanding resources alive until the fence completes or the device is removed. Press M again after recovery to retry.
 
-To check the renderer independently, run the [WARP test](Tools/TestMazeMapD3D12.cpp) from an x64 Visual Studio Developer Command Prompt at the project root. It uses Microsoft's software D3D12 adapter to check fence timeout and recovery and every cell centre on three test grids without loading Unreal.
+To check the renderer independently, run the [WARP test](Tools/TestMazeMapD3D12.cpp) from an x64 Visual Studio Developer Command Prompt at the project root. It uses Microsoft's software D3D12 adapter to check fence timeout, recovery after an injected queue signal failure and every cell centre on three grids. Only the standalone test enables failure injection.
 
 ```bat
 if not exist Saved mkdir Saved
-cl /std:c++20 /EHsc /W4 /WX /ISource\MazeExplorer /FoSaved\ /Fe:Saved\TestMazeMap.exe Tools\TestMazeMapD3D12.cpp Source\MazeExplorer\Rendering\MazeMapD3D12.cpp d3d12.lib d3dcompiler.lib dxgi.lib
+cl /std:c++20 /EHsc /W4 /WX /DMAZE_MAP_TEST /ISource\MazeExplorer /FoSaved\ /Fe:Saved\TestMazeMap.exe Tools\TestMazeMapD3D12.cpp Source\MazeExplorer\Rendering\MazeMapD3D12.cpp d3d12.lib d3dcompiler.lib dxgi.lib
 Saved\TestMazeMap.exe
 ```
 
-In the Development game, add `-d3d12 -MazeMapTest` to a `MazeExplorer.Boot.Launch` automation run to exercise the M key and verify that the texture is reused.
+In the Development game, add `-d3d12 -MazeMapTest` to a `MazeExplorer.Boot.Launch` automation run to exercise the configured shortcut and verify texture reuse. With the optional action disabled, the test toggles the HUD directly. It restores the configured startup visibility before screenshots.
 
 ## Build from source
 
@@ -83,10 +83,10 @@ Run the following from the same project root after packaging, with the editor cl
 | Run | Expected observations |
 | --- | --- |
 | Headless | 17 passed with NullRHI at size 101, seed 0. Expect 5,202 walls. |
-| Rendered | 17 passed on offscreen D3D12 at 960×600, default size 31. Expect 512 walls and 12 PNGs. |
-| Relaunch | Boot.Launch passes with a different wall layout CRC from Rendered. Both launches omit the seed. |
+| Rendered | 17 passed on offscreen D3D12 at 960×600, size 31 and the configured seed policy. Expect 512 walls and 12 PNGs. |
+| Relaunch | Boot.Launch replays the effective seed at size 31 and verifies that the full wall layout CRC matches Rendered. |
 
-Open the printed folder under `Saved\PackageChecks` for logs, per-run `index.json` and screenshots. Compare `Rendered/Start.png` with `Relaunch/Start.png`. Similar first corridors are possible. The CRC covers the full wall grid. Check the floor, ceiling, junctions and turns for continuous surfaces, readable lighting and missing materials. Compare the blue light in `Approach.png` with green in `Completed.png`.
+Open the printed folder under `Saved\PackageChecks` for logs, per-run `index.json` and screenshots. Compare `Rendered/Start.png` with `Relaunch/Start.png` for the same starting view. Check the floor, ceiling, junctions and turns for continuous surfaces, readable lighting and missing materials. Compare the blue light in `Approach.png` with green in `Completed.png`.
 
 The [C++ tests](Source/MazeExplorer/Tests) check grid bounds, determinism, connectivity, sealed edges, startup, mesh placement and collision. They send mouse deltas and key events through the game viewport. The movement and collision tests use controlled passages for repeatable measurements. For a hands-on check, launch normally, turn and strafe, walk into a wall, then hold W+D into a corner. You should stay grounded inside the maze and be able to back away.
 
@@ -109,6 +109,10 @@ Use the same Development build, rendering mode, size and seed for each run. Find
 | `ceilingLighting` | Selecting lamp positions, creating and registering spotlights, and adding fixtures |
 
 The separate `Maze CPU time` line reports grid generation and total actor construction. The total includes other work such as materials, floor and ceiling slabs, and endpoint markers. GPU frame time is outside these measurements.
+
+## C++ maintenance
+
+Give each function a single responsibility and aim for 50 lines or fewer, including editor code, tests and standalone tools. Allow up to 65 lines when a cohesive algorithm, Slate layout or test sequence reads more clearly together. Prefer named helpers local to the implementation file. Preserve cleanup, execution order and useful comments when splitting a function.
 
 ## How it works
 

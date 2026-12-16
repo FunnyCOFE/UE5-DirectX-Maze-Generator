@@ -69,6 +69,9 @@ struct FMazeMapSettings
 
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Map")
     FColor DiamondColor = FColor(230, 255, 255);
+
+    static constexpr float HeaderHeight = 26.f;
+    float FitToCanvas(FIntPoint CanvasSize, float& Left, float& Top) const;
 };
 
 UCLASS()
@@ -91,6 +94,9 @@ public:
     bool IsMapVisible() const { return GetVisibleMap() != nullptr; }
 
 private:
+    void UpdateMapTexture();
+    void DrawMapFrame(const APawn& Pawn, float Left, float Top, float Size);
+    void DrawMapArrow(const APawn& Pawn, const class AMazeActor& Maze, float Left, float Top, float Size);
     void DrawMapHint(const APawn& Pawn, float RightEdge, float Top);
 
     TWeakObjectPtr<const APawn> HintPawn;

@@ -7,6 +7,7 @@ class UCameraComponent;
 class UInputAction;
 class UInputMappingContext;
 struct FInputActionValue;
+struct FKey;
 
 UCLASS()
 class MAZEEXPLORER_API AMazeCharacter : public ACharacter
@@ -18,6 +19,7 @@ public:
 
     virtual void SetupPlayerInputComponent(UInputComponent* PlayerInputComponent) override;
     virtual void UnPossessed() override;
+    FKey GetMapKey() const;
 
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Maze|Input")
     TObjectPtr<UInputMappingContext> InputContext;

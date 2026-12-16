@@ -9,7 +9,7 @@ public class MazeExplorerEditor : ModuleRules
         PrivateIncludePaths.Add(ModuleDirectory);
         PrivateDependencyModuleNames.AddRange(new[] {
             "Core", "CoreUObject", "Engine", "InputCore", "MazeExplorer",
-            "Slate", "SlateCore", "ToolMenus", "UnrealEd"
+            "Slate", "SlateCore", "ToolMenus", "UnrealEd", "EngineSettings"
         });
     }
 }

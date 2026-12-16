@@ -8,25 +8,32 @@ int32 MazeGenerator::MakeRandomSeed()
     return static_cast<int32>(FGuid::NewGuid().A);
 }
 
-bool MazeGenerator::TryGenerate(int32 Width, int32 Height, int32 Seed, FMazeLayout& OutLayout)
+namespace
 {
-    constexpr int32 Border = 1;
-    constexpr int32 RoomStride = 2;
-    constexpr int32 SingleRoom = 2 * Border + 1;
-    constexpr int32 TwoRooms = SingleRoom + RoomStride;
-    if (Width < SingleRoom || Height < SingleRoom || (Width < TwoRooms && Height < TwoRooms))
-    {
-        return false;
-    }
+constexpr int32 Border = 1;
+constexpr int32 RoomStride = 2;
 
-    FMazeLayout Layout;
-    Layout.Start = FIntPoint(Border, Border);
+FIntPoint ChooseStep(const FMazeGrid& Grid, FIntPoint Room, FRandomStream& Random)
+{
+    FIntPoint Choices[UE_ARRAY_COUNT(FMazeGrid::Directions)];
+    int32 Count = 0;
+    for (const FIntPoint Direction : FMazeGrid::Directions)
+    {
+        // Only rooms are two steps away. A solid room has never been visited.
+        const FIntPoint Next = Room + Direction * RoomStride;
+        if (Next.X < Border || Next.X >= Grid.GetWidth() - Border || Next.Y < Border || Next.Y >= Grid.GetHeight() - Border
+            || Grid.GetCell(Next.X, Next.Y) != EMazeCell::Wall)
+        {
+            continue;
+        }
+        Choices[Count++] = Direction;
+    }
+    return Count ? Choices[Random.RandRange(0, Count - 1)] : FIntPoint::ZeroValue;
+}
+
+bool CarvePassages(FMazeLayout& Layout, int32 Seed)
+{
     FMazeGrid& Grid = Layout.Grid;
-    if (!Grid.TryInitialize(Width, Height) || !Grid.TrySetCell(Layout.Start.X, Layout.Start.Y, EMazeCell::Open))
-    {
-        return false;
-    }
-
     FRandomStream Random(Seed);
     TArray<FIntPoint> Stack;
     Stack.Push(Layout.Start);
@@ -35,27 +42,12 @@ bool MazeGenerator::TryGenerate(int32 Width, int32 Height, int32 Seed, FMazeLayo
     while (!Stack.IsEmpty())
     {
         const FIntPoint Room = Stack.Last();
-        FIntPoint Choices[UE_ARRAY_COUNT(FMazeGrid::Directions)];
-        int32 Count = 0;
-        for (const FIntPoint Direction : FMazeGrid::Directions)
-        {
-            // Only rooms are two steps away. A solid room has never been visited.
-            const FIntPoint Next = Room + Direction * RoomStride;
-            if (Next.X < Border || Next.X >= Width - Border || Next.Y < Border || Next.Y >= Height - Border
-                || Grid.GetCell(Next.X, Next.Y) != EMazeCell::Wall)
-            {
-                continue;
-            }
-            Choices[Count++] = Direction;
-        }
-
-        if (Count == 0)
+        const FIntPoint Step = ChooseStep(Grid, Room, Random);
+        if (Step == FIntPoint::ZeroValue)
         {
             Stack.Pop(EAllowShrinking::No);
             continue;
         }
-
-        const FIntPoint Step = Choices[Random.RandRange(0, Count - 1)];
         const FIntPoint Passage = Room + Step;
         const FIntPoint Next = Passage + Step;
         if (!Grid.TrySetCell(Passage.X, Passage.Y, EMazeCell::Open)
@@ -75,6 +67,27 @@ bool MazeGenerator::TryGenerate(int32 Width, int32 Height, int32 Seed, FMazeLayo
             Layout.Exit = Next;
         }
         Stack.Push(Next);
+    }
+    return true;
+}
+}
+
+bool MazeGenerator::TryGenerate(int32 Width, int32 Height, int32 Seed, FMazeLayout& OutLayout)
+{
+    constexpr int32 SingleRoom = 2 * Border + 1;
+    constexpr int32 TwoRooms = SingleRoom + RoomStride;
+    if (Width < SingleRoom || Height < SingleRoom || (Width < TwoRooms && Height < TwoRooms))
+    {
+        return false;
+    }
+
+    FMazeLayout Layout;
+    Layout.Start = FIntPoint(Border, Border);
+    FMazeGrid& Grid = Layout.Grid;
+    if (!Grid.TryInitialize(Width, Height) || !Grid.TrySetCell(Layout.Start.X, Layout.Start.Y, EMazeCell::Open)
+        || !CarvePassages(Layout, Seed))
+    {
+        return false;
     }
 
     OutLayout = MoveTemp(Layout);

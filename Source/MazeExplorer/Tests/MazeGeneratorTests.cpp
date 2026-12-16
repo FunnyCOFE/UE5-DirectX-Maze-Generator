@@ -220,6 +220,25 @@ static int32 MeasurePaths(const FMazeGrid& Grid, FIntPoint Start, TArray<int32>&
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMazeReachabilityTest, "MazeExplorer.Generation.Reachability",
     EAutomationTestFlags::ClientContext | EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 
+static int32 CheckPerimeter(FAutomationTestBase& Test, const FMazeGrid& Grid, const FString& Label)
+{
+    const FIntPoint Size(Grid.GetWidth(), Grid.GetHeight());
+    int32 OpenCount = 0;
+    for (int32 Y = 0; Y < Size.Y; ++Y)
+    {
+        for (int32 X = 0; X < Size.X; ++X)
+        {
+            const EMazeCell Cell = Grid.GetCell(X, Y);
+            OpenCount += Cell == EMazeCell::Open;
+            if ((X == 0 || Y == 0 || X == Size.X - 1 || Y == Size.Y - 1) && Cell != EMazeCell::Wall)
+            {
+                Test.AddError(Label + FString::Printf(TEXT(" unsealed border at (%d,%d)"), X, Y));
+            }
+        }
+    }
+    return OpenCount;
+}
+
 bool FMazeReachabilityTest::RunTest(const FString& Parameters)
 {
     const FIntPoint DefaultSize(31, 31);
@@ -253,19 +272,7 @@ bool FMazeReachabilityTest::RunTest(const FString& Parameters)
                 continue;
             }
 
-            int32 OpenCount = 0;
-            for (int32 Y = 0; Y < Size.Y; ++Y)
-            {
-                for (int32 X = 0; X < Size.X; ++X)
-                {
-                    const EMazeCell Cell = Grid.GetCell(X, Y);
-                    OpenCount += Cell == EMazeCell::Open;
-                    if ((X == 0 || Y == 0 || X == Size.X - 1 || Y == Size.Y - 1) && Cell != EMazeCell::Wall)
-                    {
-                        AddError(Label + FString::Printf(TEXT(" unsealed border at (%d,%d)"), X, Y));
-                    }
-                }
-            }
+            const int32 OpenCount = CheckPerimeter(*this, Grid, Label);
             TArray<int32> Distances;
             const int32 Reached = MeasurePaths(Grid, Start, Distances);
             TestEqual(Label + TEXT(" reachable open cells"), Reached, OpenCount);

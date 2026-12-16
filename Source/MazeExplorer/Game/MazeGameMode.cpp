@@ -33,7 +33,7 @@ void FMazeLaunchOptions::SetSize(int32 Value)
 
 void FMazeLaunchOptions::SetSeed(TOptional<int32> Value)
 {
-    Seed = Value;
+    FixedSeed = Value.Get(0);
     SeedMode = Value ? ESeedMode::Fixed : ESeedMode::Random;
 }
 
@@ -66,7 +66,7 @@ FMazeLaunchOptions FMazeLaunchOptions::Parse(const TCHAR* CommandLine)
         else if (Key.Equals(TEXT("-MazeSeed"), ESearchCase::IgnoreCase))
         {
             Result.SetSeed(ParseInteger(Value));
-            if (!Result.Seed)
+            if (!Result.GetSeed())
             {
                 Result.SeedMode = ESeedMode::Invalid;
             }
@@ -126,17 +126,9 @@ AMazeGameMode::AMazeGameMode()
     HUDClass = AMazeMapHUD::StaticClass();
 }
 
-void AMazeGameMode::InitGame(const FString& MapName, const FString& Options, FString& ErrorMessage)
+static FMazeResolvedLaunch ResolveLaunch(const UWorld& World, const FMazeGenerationSettings& Generation)
 {
-    Super::InitGame(MapName, Options, ErrorMessage);
-    if (!ErrorMessage.IsEmpty())
-    {
-        return;
-    }
-
-    // InitGame runs once per world, before login and the first start lookup.
-    UWorld* World = GetWorld();
-    const FMazeLaunchOptions Overrides = FMazeLaunchOptions::ForWorld(*World);
+    const FMazeLaunchOptions Overrides = FMazeLaunchOptions::ForWorld(World);
     const FMazeResolvedLaunch Launch = Generation.Resolve(Overrides);
     if (Overrides.HasInvalidSize())
     {
@@ -147,9 +139,74 @@ void AMazeGameMode::InitGame(const FString& MapName, const FString& Options, FSt
     {
         UE_LOG(LogMazeGame, Warning, TEXT("Invalid -MazeSeed (expected signed int32), using a random seed"));
     }
+    return Launch;
+}
+
+const TCHAR* AMazeGameMode::CreateMaze(int32 Size)
+{
+    const double GenerationStart = FPlatformTime::Seconds();
+    if (!MazeGenerator::TryGenerate(Size, Size, ActiveSeed, Layout))
+    {
+        return TEXT("Could not generate the grid");
+    }
+
+    const double BuildStart = FPlatformTime::Seconds();
+    Maze = GetWorld()->SpawnActor<AMazeActor>(MazeActorClass);
+    if (!Maze || !Maze->BuildMaze(Layout))
+    {
+        return TEXT("Could not spawn or build the maze");
+    }
+
+    const double BuildEnd = FPlatformTime::Seconds();
+    UE_LOG(LogMazeGame, Display, TEXT("Maze CPU time: generation=%.4f ms spawnAndBuild=%.4f ms"),
+        (BuildStart - GenerationStart) * 1000.0, (BuildEnd - BuildStart) * 1000.0);
+    return nullptr;
+}
+
+const TCHAR* AMazeGameMode::CreatePlayerStart()
+{
+    UWorld* World = GetWorld();
+    // Replace Entry's static marker and any PIE camera start in the play world only.
+    for (TActorIterator<APlayerStart> It(World); It; ++It)
+    {
+        if (!It->Destroy())
+        {
+            return TEXT("Could not remove an existing player start");
+        }
+    }
+
+    const FIntPoint Next = Layout.Start + Layout.FirstDirection;
+    const FVector Floor = Maze->CellToWorld(Layout.Start);
+    const FRotator Facing = (Maze->CellToWorld(Next) - Floor).Rotation();
+    // Clear both the start marker and the character capsule, then settle by gravity.
+    MazeStart = World->SpawnActor<APlayerStart>(Floor + FVector(0.0, 0.0, Generation.SpawnHeightCm), Facing);
+    if (!MazeStart)
+    {
+        return TEXT("Could not spawn the player start");
+    }
+    UE_LOG(LogMazeGame, Display, TEXT("Maze ready: start=(%d,%d) facing=(%d,%d) exit=(%d,%d)"),
+        Layout.Start.X, Layout.Start.Y, Next.X, Next.Y, Layout.Exit.X, Layout.Exit.Y);
+    return nullptr;
+}
+
+void AMazeGameMode::InitGame(const FString& MapName, const FString& Options, FString& ErrorMessage)
+{
+    Super::InitGame(MapName, Options, ErrorMessage);
+    if (!ErrorMessage.IsEmpty())
+    {
+        return;
+    }
+
+    // InitGame runs once per world, before login and the first start lookup.
+    const FMazeResolvedLaunch Launch = ResolveLaunch(*GetWorld(), Generation);
     ActiveSeed = Launch.Seed ? *Launch.Seed : MazeGenerator::MakeRandomSeed();
     UE_LOG(LogMazeGame, Display, TEXT("Generating maze in %s, seed=%d size=%d"), *MapName, ActiveSeed, Launch.Size);
-    const TFunction<void(const TCHAR*)> Fail = [&](const TCHAR* Reason)
+    const TCHAR* Reason = CreateMaze(Launch.Size);
+    if (!Reason)
+    {
+        Reason = CreatePlayerStart();
+    }
+    if (Reason)
     {
         if (Maze)
         {
@@ -158,57 +215,8 @@ void AMazeGameMode::InitGame(const FString& MapName, const FString& Options, FSt
         }
         ErrorMessage = FString::Printf(TEXT("Maze initialization failed (seed=%d): %s"), ActiveSeed, Reason);
         UE_LOG(LogMazeGame, Error, TEXT("%s"), *ErrorMessage);
-    };
-
-    const double GenerationStart = FPlatformTime::Seconds();
-    if (!MazeGenerator::TryGenerate(Launch.Size, Launch.Size, ActiveSeed, Layout))
-    {
-        Fail(TEXT("Could not generate the grid"));
         return;
     }
-
-    const double BuildStart = FPlatformTime::Seconds();
-    Maze = World->SpawnActor<AMazeActor>(MazeActorClass);
-    if (!Maze || !Maze->BuildMaze(Layout))
-    {
-        Fail(TEXT("Could not spawn or build the maze"));
-        return;
-    }
-
-    const double BuildEnd = FPlatformTime::Seconds();
-    UE_LOG(LogMazeGame, Display, TEXT("Maze CPU time: generation=%.4f ms spawnAndBuild=%.4f ms"),
-        (BuildStart - GenerationStart) * 1000.0, (BuildEnd - BuildStart) * 1000.0);
-
-    const FIntPoint Next = Layout.Start + Layout.FirstDirection;
-    if (Layout.Grid.GetCell(Layout.Start.X, Layout.Start.Y) != EMazeCell::Open ||
-        Layout.Grid.GetCell(Next.X, Next.Y) != EMazeCell::Open ||
-        FMath::Abs(Layout.FirstDirection.X) + FMath::Abs(Layout.FirstDirection.Y) != 1)
-    {
-        Fail(TEXT("Start must face an adjacent open cell"));
-        return;
-    }
-
-    // Replace Entry's static marker and any PIE camera start in the play world only.
-    for (TActorIterator<APlayerStart> It(World); It; ++It)
-    {
-        if (!It->Destroy())
-        {
-            Fail(TEXT("Could not remove an existing player start"));
-            return;
-        }
-    }
-
-    const FVector Floor = Maze->CellToWorld(Layout.Start);
-    const FRotator Facing = (Maze->CellToWorld(Next) - Floor).Rotation();
-    // Clear both the start marker and the character capsule, then settle by gravity.
-    MazeStart = World->SpawnActor<APlayerStart>(Floor + FVector(0.0, 0.0, Generation.SpawnHeightCm), Facing);
-    if (!MazeStart)
-    {
-        Fail(TEXT("Could not spawn the player start"));
-        return;
-    }
-    UE_LOG(LogMazeGame, Display, TEXT("Maze ready: start=(%d,%d) facing=(%d,%d) exit=(%d,%d)"),
-        Layout.Start.X, Layout.Start.Y, Next.X, Next.Y, Layout.Exit.X, Layout.Exit.Y);
     if (Launch.bPreview)
     {
         LogMazePreview(Layout);

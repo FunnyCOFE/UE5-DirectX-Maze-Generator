@@ -10,6 +10,7 @@
 #include "Misc/AutomationTest.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
+#include "Misc/Guid.h"
 #include "Misc/Paths.h"
 #include "Player/MazeCharacter.h"
 #include "Tests/AutomationCommon.h"
@@ -37,8 +38,10 @@ void MazeTests::QueueScreenshot(FAutomationTestBase& Test, const FString& Name, 
         Directory = FPaths::AutomationDir();
     }
     const FString Filename = Directory / Name;
-    ADD_LATENT_AUTOMATION_COMMAND(FDelayedFunctionLatentCommand([Filename] {
-        FScreenshotRequest::RequestScreenshot(Filename, false, false);
+    // Only publish this run's capture. A previous report may already contain Filename.
+    const FString Capture = Directory / (FGuid::NewGuid().ToString() + TEXT(".png"));
+    ADD_LATENT_AUTOMATION_COMMAND(FDelayedFunctionLatentCommand([Capture] {
+        FScreenshotRequest::RequestScreenshot(Capture, false, false);
     }, DelaySeconds));
     ADD_LATENT_AUTOMATION_COMMAND(FUntilCommand([] { return !FScreenshotRequest::IsScreenshotRequested(); },
         [&Test, Filename] {
@@ -46,8 +49,10 @@ void MazeTests::QueueScreenshot(FAutomationTestBase& Test, const FString& Name, 
             Test.AddError(TEXT("Screenshot timed out: ") + Filename);
             return true;
         }));
-    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([&Test, Filename] {
-        Test.TestTrue(TEXT("Saved screenshot ") + Filename, IFileManager::Get().FileSize(*Filename) > 0);
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([&Test, Capture, Filename] {
+        IFileManager& Files = IFileManager::Get();
+        Test.TestTrue(TEXT("Saved screenshot ") + Filename,
+            Files.FileSize(*Capture) > 0 && Files.Move(*Filename, *Capture, /*Replace=*/true));
         return true;
     }));
 }
