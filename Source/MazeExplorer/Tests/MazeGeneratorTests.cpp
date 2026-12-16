@@ -2,6 +2,9 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 
+#include "Containers/BitArray.h"
+#include "Containers/Set.h"
+#include "Generation/MazeGenerator.h"
 #include "Misc/AutomationTest.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMazeGridDimensionsTest, "MazeExplorer.Grid.Dimensions",
@@ -81,6 +84,211 @@ bool FMazeGridNeighboursTest::RunTest(const FString& Parameters)
             const EMazeCell Expected = X == 3 && Y == 2 ? EMazeCell::Open : EMazeCell::Wall;
             TestTrue(FString::Printf(TEXT("Expected state at (%d, %d)"), X, Y), Grid.GetCell(X, Y) == Expected);
         }
+    }
+    return true;
+}
+
+static FString DescribeGrid(const FMazeGrid& Grid)
+{
+    FString Rows;
+    for (int32 Y = 0; Y < Grid.GetHeight(); ++Y)
+    {
+        if (Y > 0)
+        {
+            Rows.AppendChar(TEXT('/'));
+        }
+        for (int32 X = 0; X < Grid.GetWidth(); ++X)
+        {
+            Rows.AppendChar(Grid.GetCell(X, Y) == EMazeCell::Open ? TEXT('.') : TEXT('#'));
+        }
+    }
+    return Rows;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMazeGeneratorSeedsTest, "MazeExplorer.Generation.Seeds",
+    EAutomationTestFlags::ClientContext | EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FMazeGeneratorSeedsTest::RunTest(const FString& Parameters)
+{
+    TSet<FString> Layouts;
+    const int32 FreshSeed = MazeGenerator::MakeRandomSeed();
+    for (int32 Index = 0; Index <= 32; ++Index)
+    {
+        const int32 Seed = Index == 32 ? FreshSeed : Index - 16;
+        const FString Label = FString::Printf(TEXT("9x7 seed %d"), Seed);
+        FMazeLayout Original;
+        FMazeLayout Replay;
+        if (!TestTrue(Label + TEXT(" generated"), MazeGenerator::TryGenerate(9, 7, Seed, Original))
+            || !TestTrue(Label + TEXT(" replayed"), MazeGenerator::TryGenerate(9, 7, Seed, Replay)))
+        {
+            return false;
+        }
+        const FString Rows = DescribeGrid(Original.Grid);
+        TestEqual(Label + TEXT(" cells"), DescribeGrid(Replay.Grid), Rows);
+        TestEqual(Label + TEXT(" start"), Replay.Start, Original.Start);
+        TestEqual(Label + TEXT(" direction"), Replay.FirstDirection, Original.FirstDirection);
+        AddInfo(FString::Printf(TEXT("%s step (%d,%d) %s"), *Label,
+            Original.FirstDirection.X, Original.FirstDirection.Y, *Rows));
+        if (Index < 32)
+        {
+            Layouts.Add(Rows);
+        }
+    }
+    AddInfo(FString::Printf(TEXT("%d distinct layouts for seeds -16 through 15"), Layouts.Num()));
+    TestTrue(TEXT("Different fixed seeds vary the cells"), Layouts.Num() > 1);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMazeGeneratorSmallTest, "MazeExplorer.Generation.Small",
+    EAutomationTestFlags::ClientContext | EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FMazeGeneratorSmallTest::RunTest(const FString& Parameters)
+{
+    FMazeLayout Layout;
+    TestFalse(TEXT("One room has no first step"), MazeGenerator::TryGenerate(3, 3, 42, Layout));
+    TestFalse(TEXT("No interior column"), MazeGenerator::TryGenerate(2, 7, 42, Layout));
+    TestFalse(TEXT("Grid overflow"), MazeGenerator::TryGenerate(65536, 65536, 42, Layout));
+
+    const FIntPoint Sizes[] = {{5, 3}, {3, 5}, {6, 6}, {7, 5}};
+    for (const FIntPoint Size : Sizes)
+    {
+        const FString Label = FString::Printf(TEXT("%dx%d seed 42"), Size.X, Size.Y);
+        if (!TestTrue(Label + TEXT(" generated"), MazeGenerator::TryGenerate(Size.X, Size.Y, 42, Layout)))
+        {
+            return false;
+        }
+        const FMazeGrid& Grid = Layout.Grid;
+        TestEqual(Label + TEXT(" width"), Grid.GetWidth(), Size.X);
+        TestEqual(Label + TEXT(" height"), Grid.GetHeight(), Size.Y);
+        const FIntPoint Step = Layout.FirstDirection;
+        TestEqual(Label + TEXT(" cardinal step"), FMath::Abs(Step.X) + FMath::Abs(Step.Y), 1);
+        const FIntPoint First = Layout.Start + Step;
+        TestTrue(Label + TEXT(" open start"), Grid.GetCell(Layout.Start.X, Layout.Start.Y) == EMazeCell::Open);
+        TestTrue(Label + TEXT(" open neighbour"), Grid.GetCell(First.X, First.Y) == EMazeCell::Open);
+
+        int32 OpenCount = 0;
+        for (int32 Y = 0; Y < Size.Y; ++Y)
+        {
+            for (int32 X = 0; X < Size.X; ++X)
+            {
+                const bool bOpen = Grid.GetCell(X, Y) == EMazeCell::Open;
+                OpenCount += bOpen;
+                if (X == 0 || Y == 0 || X == Size.X - 1 || Y == Size.Y - 1)
+                {
+                    TestFalse(Label + FString::Printf(TEXT(" border (%d,%d)"), X, Y), bOpen);
+                }
+                else if (X % 2 == 1 && Y % 2 == 1)
+                {
+                    TestTrue(Label + FString::Printf(TEXT(" room (%d,%d)"), X, Y), bOpen);
+                }
+            }
+        }
+        const int32 RoomCount = ((Size.X - 1) / 2) * ((Size.Y - 1) / 2);
+        TestEqual(Label + TEXT(" rooms and one passage per new room"), OpenCount, 2 * RoomCount - 1);
+        AddInfo(Label + TEXT(" ") + DescribeGrid(Grid));
+    }
+    return true;
+}
+
+// Walk one cell at a time from the reported start, without assuming any room or passage pattern.
+static int32 CountReachableCells(const FMazeGrid& Grid, FIntPoint Start)
+{
+    TBitArray<> Visited(false, Grid.GetWidth() * Grid.GetHeight());
+    TArray<FIntPoint> Queue;
+    Queue.Add(Start);
+    Visited[Grid.GetIndex(Start.X, Start.Y)] = true;
+
+    const FIntPoint Neighbours[] = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
+    for (int32 Head = 0; Head < Queue.Num(); ++Head)
+    {
+        const FIntPoint Current = Queue[Head];
+        for (const FIntPoint Offset : Neighbours)
+        {
+            const FIntPoint Next = Current + Offset;
+            const int32 Index = Grid.GetIndex(Next.X, Next.Y);
+            if (Index != INDEX_NONE && !Visited[Index] && Grid.GetCell(Next.X, Next.Y) == EMazeCell::Open)
+            {
+                Visited[Index] = true;
+                Queue.Add(Next);
+            }
+        }
+    }
+    return Queue.Num();
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMazeReachabilityTest, "MazeExplorer.Generation.Reachability",
+    EAutomationTestFlags::ClientContext | EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FMazeReachabilityTest::RunTest(const FString& Parameters)
+{
+    const FIntPoint DefaultSize(31, 31);
+    const FIntPoint MaximumSize(101, 101);
+    const FIntPoint Sizes[] = {{5, 3}, {3, 5}, {6, 8}, {17, 10}, DefaultSize, MaximumSize};
+    const int32 Seeds[] = {MIN_int32, -1234567, -1, 0, 1, 7, 42, MAX_int32};
+    for (const FIntPoint Size : Sizes)
+    {
+        for (const int32 Seed : Seeds)
+        {
+            const FString Label = FString::Printf(TEXT("%dx%d seed %d"), Size.X, Size.Y, Seed);
+            FMazeLayout Layout;
+            const FMazeGrid& Grid = Layout.Grid;
+            if (!TestTrue(Label + TEXT(" generated"), MazeGenerator::TryGenerate(Size.X, Size.Y, Seed, Layout))
+                || !TestEqual(Label + TEXT(" width"), Grid.GetWidth(), Size.X)
+                || !TestEqual(Label + TEXT(" height"), Grid.GetHeight(), Size.Y))
+            {
+                continue;
+            }
+
+            const FIntPoint Start = Layout.Start;
+            const FIntPoint Step = Layout.FirstDirection;
+            const bool bInterior = Start.X > 0 && Start.X < Size.X - 1 && Start.Y > 0 && Start.Y < Size.Y - 1;
+            const bool bCardinal = (Step.X == 0 && (Step.Y == 1 || Step.Y == -1))
+                || (Step.Y == 0 && (Step.X == 1 || Step.X == -1));
+            if (!TestTrue(Label + TEXT(" open interior start ") + Start.ToString(),
+                    bInterior && Grid.GetCell(Start.X, Start.Y) == EMazeCell::Open)
+                || !TestTrue(Label + TEXT(" clear first step ") + Step.ToString(),
+                    bCardinal && Grid.GetCell(Start.X + Step.X, Start.Y + Step.Y) == EMazeCell::Open))
+            {
+                continue;
+            }
+
+            int32 OpenCount = 0;
+            for (int32 Y = 0; Y < Size.Y; ++Y)
+            {
+                for (int32 X = 0; X < Size.X; ++X)
+                {
+                    const EMazeCell Cell = Grid.GetCell(X, Y);
+                    OpenCount += Cell == EMazeCell::Open;
+                    if ((X == 0 || Y == 0 || X == Size.X - 1 || Y == Size.Y - 1) && Cell != EMazeCell::Wall)
+                    {
+                        AddError(Label + FString::Printf(TEXT(" unsealed border at (%d,%d)"), X, Y));
+                    }
+                }
+            }
+            const int32 Reached = CountReachableCells(Grid, Start);
+            TestEqual(Label + TEXT(" reachable open cells"), Reached, OpenCount);
+            AddInfo(FString::Printf(TEXT("%s start (%d,%d) step (%d,%d) reached %d/%d"),
+                *Label, Start.X, Start.Y, Step.X, Step.Y, Reached, OpenCount));
+        }
+    }
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMazeInvalidSizesTest, "MazeExplorer.Generation.InvalidSizes",
+    EAutomationTestFlags::ClientContext | EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FMazeInvalidSizesTest::RunTest(const FString& Parameters)
+{
+    const FIntPoint InvalidSizes[] = {
+        {-1, 5}, {5, -1}, {0, 5}, {5, 0}, {2, 5}, {5, 2},
+        {3, 3}, {4, 3}, {3, 4}, {4, 4}, {65536, 65536}
+    };
+    const int32 Seed = 42;
+    for (const FIntPoint Size : InvalidSizes)
+    {
+        FMazeLayout Layout;
+        const FString Label = FString::Printf(TEXT("%dx%d seed %d"), Size.X, Size.Y, Seed);
+        TestFalse(Label + TEXT(" must be rejected"), MazeGenerator::TryGenerate(Size.X, Size.Y, Seed, Layout));
     }
     return true;
 }
