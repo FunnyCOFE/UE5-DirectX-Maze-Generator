@@ -2,16 +2,16 @@
 
 #include "Engine/World.h"
 #include "EngineUtils.h"
-#include "GameFramework/Character.h"
 #include "GameFramework/PlayerStart.h"
 #include "Generation/MazeGenerator.h"
+#include "Player/MazeCharacter.h"
 #include "Rendering/MazeActor.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogMazeGame, Log, All);
 
 AMazeGameMode::AMazeGameMode()
 {
-    DefaultPawnClass = ACharacter::StaticClass();
+    DefaultPawnClass = AMazeCharacter::StaticClass();
 }
 
 void AMazeGameMode::InitGame(const FString& MapName, const FString& Options, FString& ErrorMessage)
