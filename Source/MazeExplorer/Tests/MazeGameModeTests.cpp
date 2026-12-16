@@ -23,6 +23,39 @@
 #include "Tests/AutomationEditorCommon.h"
 #endif
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMazeLaunchOptionsTest, "MazeExplorer.Boot.Options",
+    EAutomationTestFlags::ClientContext | EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FMazeLaunchOptionsTest::RunTest(const FString& Parameters)
+{
+    const auto Defaults = FMazeLaunchOptions::Parse(
+        TEXT("-OtherMazeSize=9 -MazePreview=false -ExecCmds=\"echo -MazeSeed=42\""));
+    TestEqual(TEXT("Default size"), Defaults.Size, 31);
+    TestTrue(TEXT("Random, quiet defaults"), !Defaults.Seed && !Defaults.bPreview &&
+        !Defaults.bInvalidSeed && !Defaults.bInvalidSize);
+
+    const auto Small = FMazeLaunchOptions::Parse(TEXT("-MazeSize=5 -MazeSeed=-2147483648 -MazePreview"));
+    TestTrue(TEXT("Minimums with preview"), Small.Size == 5 && Small.Seed && *Small.Seed == MIN_int32 && Small.bPreview);
+    const auto Large = FMazeLaunchOptions::Parse(TEXT("-mazesize=101 -mazeseed=2147483647"));
+    TestTrue(TEXT("Maximums"), Large.Size == 101 && Large.Seed && *Large.Seed == MAX_int32);
+    const auto Even = FMazeLaunchOptions::Parse(TEXT("-MazeSize=9 -MazeSize=6 -MazeSeed=0"));
+    TestTrue(TEXT("Last size and explicit zero"), Even.Size == 6 && Even.Seed && *Even.Seed == 0);
+
+    for (const TCHAR* Arg : {TEXT("-MazeSize"), TEXT("-MazeSize="), TEXT("-MazeSize=-5"), TEXT("-MazeSize=4"),
+        TEXT("-MazeSize=102"), TEXT("-MazeSize=4294967301"), TEXT("-MazeSize=9x9"), TEXT("-MazeSize=7.5")})
+    {
+        const auto Options = FMazeLaunchOptions::Parse(*(FString(Arg) + TEXT(" -MazeSeed=-7")));
+        TestTrue(Arg, Options.bInvalidSize && Options.Size == 31 && Options.Seed && *Options.Seed == -7);
+    }
+    for (const TCHAR* Arg : {TEXT("-MazeSeed"), TEXT("-MazeSeed="), TEXT("-MazeSeed=+"), TEXT("-MazeSeed=0x1"),
+        TEXT("-MazeSeed=-2147483649"), TEXT("-MazeSeed=2147483648"), TEXT("-MazeSeed=9999999999999999999999")})
+    {
+        const auto Options = FMazeLaunchOptions::Parse(*(FString(Arg) + TEXT(" -MazeSize=9")));
+        TestTrue(Arg, Options.bInvalidSeed && !Options.Seed && Options.Size == 9);
+    }
+    return true;
+}
+
 // Inspect the live world without generating a second layout or relying on wall collision.
 static void CheckMazeWorld(FAutomationTestBase& Test, UWorld* World)
 {
@@ -52,8 +85,10 @@ static void CheckMazeWorld(FAutomationTestBase& Test, UWorld* World)
     {
         return;
     }
-    Test.TestEqual(TEXT("31x31 minus 225 rooms and 224 passages"), Walls->GetInstanceCount(), 512);
-    constexpr int32 Size = 31;
+    const int32 Size = FMazeLaunchOptions::Parse(FCommandLine::Get()).Size;
+    const int32 Rooms = FMath::Square((Size - 1) / 2);
+    Test.TestEqual(TEXT("Grid minus rooms and connecting passages"), Walls->GetInstanceCount(),
+        Size * Size - (2 * Rooms - 1));
     TArray<uint8> Occupied;
     Occupied.Init(0, Size * Size);
     for (int32 Index = 0; Index < Walls->GetInstanceCount(); ++Index)
@@ -78,7 +113,7 @@ static void CheckMazeWorld(FAutomationTestBase& Test, UWorld* World)
     const FVector Forward = Start->GetActorForwardVector();
     const bool bAlongX = Forward.Equals(FVector::ForwardVector);
     Test.TestTrue(TEXT("Faces +X or +Y"), bAlongX || Forward.Equals(FVector::RightVector));
-    constexpr int32 StartIndex = Size + 1; // (1,1)
+    const int32 StartIndex = Size + 1; // (1,1)
     Test.TestTrue(TEXT("Start and next cell clear"),
         !Occupied[StartIndex] && !Occupied[StartIndex + (bAlongX ? 1 : Size)]);
     const float HalfHeight = Character->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();

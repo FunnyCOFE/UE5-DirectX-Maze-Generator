@@ -4,10 +4,71 @@
 #include "EngineUtils.h"
 #include "GameFramework/PlayerStart.h"
 #include "Generation/MazeGenerator.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "Player/MazeCharacter.h"
 #include "Rendering/MazeActor.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogMazeGame, Log, All);
+
+// Check the entire decimal token before narrowing. Zero is a valid replay seed.
+static TOptional<int32> ParseMazeInteger(const FString& Value)
+{
+    TCHAR* End = nullptr;
+    const int64 Number = FCString::Strtoi64(*Value, &End, 10);
+    if (End == *Value || *End || FChar::IsWhitespace(Value[0]) || Number < MIN_int32 || Number > MAX_int32)
+    {
+        return {};
+    }
+    return static_cast<int32>(Number);
+}
+
+FMazeLaunchOptions FMazeLaunchOptions::Parse(const TCHAR* CommandLine)
+{
+    FMazeLaunchOptions Result;
+    FString Token;
+    while (FParse::Token(CommandLine, Token, false))
+    {
+        FString Key, Value;
+        if (!Token.Split(TEXT("="), &Key, &Value))
+        {
+            if (Token.Equals(TEXT("-MazePreview"), ESearchCase::IgnoreCase))
+            {
+                Result.bPreview = true;
+            }
+            Key = Token; // A bare size or seed is missing its value.
+        }
+        if (Key.Equals(TEXT("-MazeSize"), ESearchCase::IgnoreCase))
+        {
+            const TOptional<int32> Size = ParseMazeInteger(Value);
+            Result.bInvalidSize = !Size || *Size < MinSize || *Size > MaxSize;
+            Result.Size = Result.bInvalidSize ? DefaultSize : *Size;
+        }
+        else if (Key.Equals(TEXT("-MazeSeed"), ESearchCase::IgnoreCase))
+        {
+            Result.Seed = ParseMazeInteger(Value);
+            Result.bInvalidSeed = !Result.Seed;
+        }
+    }
+    return Result;
+}
+
+static void LogMazePreview(const FMazeLayout& Layout)
+{
+    const FMazeGrid& Grid = Layout.Grid;
+    FString Row;
+    Row.Reserve(Grid.GetWidth());
+    for (int32 Y = 0; Y < Grid.GetHeight(); ++Y)
+    {
+        Row.Reset();
+        for (int32 X = 0; X < Grid.GetWidth(); ++X)
+        {
+            const TCHAR Cell = Grid.GetCell(X, Y) == EMazeCell::Wall ? '#' : '.';
+            Row.AppendChar(Layout.Start == FIntPoint(X, Y) ? 'S' : Cell);
+        }
+        UE_LOG(LogMazeGame, Display, TEXT("MazePreview %s"), *Row);
+    }
+}
 
 AMazeGameMode::AMazeGameMode()
 {
@@ -24,8 +85,18 @@ void AMazeGameMode::InitGame(const FString& MapName, const FString& Options, FSt
 
     // InitGame runs once per world, before login and the first start lookup.
     UWorld* World = GetWorld();
-    const int32 Seed = MazeGenerator::MakeRandomSeed();
-    UE_LOG(LogMazeGame, Display, TEXT("Generating maze in %s, seed=%d"), *MapName, Seed);
+    const FMazeLaunchOptions Launch = FMazeLaunchOptions::Parse(FCommandLine::Get());
+    if (Launch.bInvalidSize)
+    {
+        UE_LOG(LogMazeGame, Warning, TEXT("Invalid -MazeSize (expected %d..%d), using %d"),
+            Launch.MinSize, Launch.MaxSize, Launch.DefaultSize);
+    }
+    if (Launch.bInvalidSeed)
+    {
+        UE_LOG(LogMazeGame, Warning, TEXT("Invalid -MazeSeed (expected signed int32), using a random seed"));
+    }
+    const int32 Seed = Launch.Seed ? *Launch.Seed : MazeGenerator::MakeRandomSeed();
+    UE_LOG(LogMazeGame, Display, TEXT("Generating maze in %s, seed=%d size=%d"), *MapName, Seed, Launch.Size);
     AMazeActor* Maze = nullptr;
     auto Fail = [&](const TCHAR* Reason)
     {
@@ -38,7 +109,7 @@ void AMazeGameMode::InitGame(const FString& MapName, const FString& Options, FSt
     };
 
     FMazeLayout Layout;
-    if (!MazeGenerator::TryGenerate(31, 31, Seed, Layout))
+    if (!MazeGenerator::TryGenerate(Launch.Size, Launch.Size, Seed, Layout))
     {
         Fail(TEXT("Could not generate the grid"));
         return;
@@ -81,6 +152,10 @@ void AMazeGameMode::InitGame(const FString& MapName, const FString& Options, FSt
     }
     UE_LOG(LogMazeGame, Display, TEXT("Maze ready: start=(%d,%d) facing=(%d,%d)"),
         Layout.Start.X, Layout.Start.Y, Next.X, Next.Y);
+    if (Launch.bPreview)
+    {
+        LogMazePreview(Layout);
+    }
 }
 
 AActor* AMazeGameMode::FindPlayerStart_Implementation(AController* Player, const FString& IncomingName)
