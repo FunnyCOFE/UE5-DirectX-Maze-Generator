@@ -4,7 +4,9 @@
 #include "MazeActor.generated.h"
 
 class FMazeGrid;
+class UDirectionalLightComponent;
 class UInstancedStaticMeshComponent;
+class UStaticMeshComponent;
 
 UCLASS()
 class MAZEEXPLORER_API AMazeActor : public AActor
@@ -20,8 +22,8 @@ public:
     // The actor origin is the outer corner of (0, 0). Return the cell centre at floor level.
     FVector CellToWorld(FIntPoint Cell) const;
 
-    // One layout per actor. Reject an uninitialized grid or a second build.
-    [[nodiscard]] bool BuildWalls(const FMazeGrid& Grid);
+    // Build the walls and floor together, once per actor.
+    [[nodiscard]] bool BuildMaze(const FMazeGrid& Grid);
 
 private:
     static FVector CellCenterLocal(FIntPoint Cell);
@@ -29,5 +31,11 @@ private:
     UPROPERTY(VisibleAnywhere, Category = "Maze")
     TObjectPtr<UInstancedStaticMeshComponent> Walls;
 
-    bool bWallsBuilt = false;
+    UPROPERTY(VisibleAnywhere, Category = "Maze")
+    TObjectPtr<UStaticMeshComponent> Floor;
+
+    UPROPERTY(VisibleAnywhere, Category = "Maze")
+    TObjectPtr<UDirectionalLightComponent> Sun;
+
+    bool bMazeBuilt = false;
 };

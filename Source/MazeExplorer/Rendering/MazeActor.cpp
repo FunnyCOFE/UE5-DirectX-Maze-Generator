@@ -1,9 +1,12 @@
 #include "Rendering/MazeActor.h"
 
+#include "Components/DirectionalLightComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/CollisionProfile.h"
 #include "Engine/StaticMesh.h"
 #include "Generation/MazeGrid.h"
-#include "Materials/MaterialInterface.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "UObject/ConstructorHelpers.h"
 
 AMazeActor::AMazeActor()
@@ -19,6 +22,19 @@ AMazeActor::AMazeActor()
         TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
     Walls->SetStaticMesh(Cube.Object);
     Walls->SetMaterial(0, Material.Object);
+
+    Floor = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Floor"));
+    Floor->SetupAttachment(Walls);
+    Floor->SetCollisionProfileName(UCollisionProfile::BlockAllDynamic_ProfileName);
+    Floor->SetCanEverAffectNavigation(false);
+
+    Sun = CreateDefaultSubobject<UDirectionalLightComponent>(TEXT("Sun"));
+    Sun->SetupAttachment(Walls);
+    Sun->SetMobility(EComponentMobility::Movable);
+    Sun->SetRelativeRotation(FRotator(-60, -35, 0));
+    Sun->SetIntensity(10.0f);
+    Sun->SetCastShadows(false);
+    Sun->SetVisibility(false);
 }
 
 FVector AMazeActor::CellCenterLocal(FIntPoint Cell)
@@ -31,9 +47,9 @@ FVector AMazeActor::CellToWorld(FIntPoint Cell) const
     return GetActorTransform().TransformPosition(CellCenterLocal(Cell));
 }
 
-bool AMazeActor::BuildWalls(const FMazeGrid& Grid)
+bool AMazeActor::BuildMaze(const FMazeGrid& Grid)
 {
-    if (bWallsBuilt || Grid.GetWidth() == 0 || !Walls->GetStaticMesh() || !Walls->GetMaterial(0))
+    if (bMazeBuilt || Grid.GetWidth() == 0 || !Walls->GetStaticMesh() || !Walls->GetMaterial(0))
     {
         return false;
     }
@@ -55,6 +71,16 @@ bool AMazeActor::BuildWalls(const FMazeGrid& Grid)
     }
 
     Walls->AddInstances(Instances, /*bShouldReturnIndices=*/false);
-    bWallsBuilt = true;
+
+    // A single slab spans even the perimeter cells. Its top is the local Z=0 plane.
+    constexpr double FloorThicknessCm = 20.0;
+    const FVector Size(Grid.GetWidth() * CellSizeCm, Grid.GetHeight() * CellSizeCm, FloorThicknessCm);
+    Floor->SetRelativeTransform(FTransform(FQuat::Identity,
+        FVector(Size.X, Size.Y, -Size.Z) * 0.5, Size / CubeSizeCm));
+    Floor->SetStaticMesh(Walls->GetStaticMesh());
+    UMaterialInstanceDynamic* Surface = Floor->CreateDynamicMaterialInstance(0, Walls->GetMaterial(0));
+    Surface->SetVectorParameterValue(TEXT("Color"), FLinearColor(0.12f, 0.22f, 0.32f));
+    Sun->SetVisibility(true);
+    bMazeBuilt = true;
     return true;
 }
