@@ -2,7 +2,6 @@
 
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
-#include "Engine/CollisionProfile.h"
 #include "Engine/LocalPlayer.h"
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
@@ -23,15 +22,7 @@ AMazeCharacter::AMazeCharacter()
     LookAction = LookAsset.Object;
     ToggleMapAction = MapAsset.Object;
 
-    constexpr float CapsuleRadiusCm = 34.f;
-    constexpr float CapsuleHalfHeightCm = 88.f;
-    GetCapsuleComponent()->InitCapsuleSize(CapsuleRadiusCm, CapsuleHalfHeightCm);
-    GetCapsuleComponent()->SetCollisionProfileName(UCollisionProfile::Pawn_ProfileName);
     JumpMaxCount = 0;
-    BaseEyeHeight = 64.f;
-    bUseControllerRotationYaw = true;
-    bUseControllerRotationPitch = false;
-    bUseControllerRotationRoll = false;
 
     Camera = CreateDefaultSubobject<UCameraComponent>(TEXT("FirstPersonCamera"));
     Camera->SetupAttachment(GetCapsuleComponent());

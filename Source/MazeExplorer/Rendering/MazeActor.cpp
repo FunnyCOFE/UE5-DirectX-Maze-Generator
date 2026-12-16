@@ -17,7 +17,6 @@ DEFINE_LOG_CATEGORY_STATIC(LogMazeActor, Log, All);
 
 AMazeActor::AMazeActor()
 {
-    PrimaryActorTick.bCanEverTick = false;
     Walls = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("Walls"));
     SetRootComponent(Walls);
     Walls->SetCollisionProfileName(UCollisionProfile::BlockAllDynamic_ProfileName);
@@ -48,71 +47,19 @@ AMazeActor::AMazeActor()
     Fixtures->SetCanEverAffectNavigation(false);
 }
 
-FVector AMazeActor::CellCenterLocal(FIntPoint Cell) const
+FVector FMazeGeometrySettings::CellCenterLocal(FIntPoint Cell) const
 {
-    return FVector((Cell.X + 0.5) * Geometry.CellSizeCm, (Cell.Y + 0.5) * Geometry.CellSizeCm, 0.0);
+    return FVector((Cell.X + 0.5) * CellSizeCm, (Cell.Y + 0.5) * CellSizeCm, 0.0);
 }
 
 FVector AMazeActor::CellToWorld(FIntPoint Cell) const
 {
-    return GetActorTransform().TransformPosition(CellCenterLocal(Cell));
+    return GetActorTransform().TransformPosition(Geometry.CellCenterLocal(Cell));
 }
 
-bool AMazeActor::BuildMaze(const FMazeLayout& Layout)
+static TArray<FTransform> MakeWallTransforms(const FMazeGrid& Grid, const FMazeGeometrySettings& Geometry,
+    const FVector& MeshSize)
 {
-    const FIntPoint Behind = Layout.Start - Layout.FirstDirection;
-    if (Layout.Grid.GetCell(Behind.X, Behind.Y) != EMazeCell::Wall || !BuildMaze(Layout.Grid, Layout.Exit))
-    {
-        return false;
-    }
-
-    // Face the approaching player without obscuring the initial view down the passage.
-    PlaceMarker(EMarker::Start, Layout.Start, Behind - Layout.Start);
-    return true;
-}
-
-bool AMazeActor::BuildMaze(const FMazeGrid& Grid, TOptional<FIntPoint> Exit)
-{
-    if (bMazeBuilt || Grid.GetWidth() == 0 || !Walls->GetStaticMesh() || !SurfaceMaterial)
-    {
-        return false;
-    }
-
-    // Mount the marker on the solid face opposite the only way into this dead end.
-    FIntPoint ExitDirection = FIntPoint::ZeroValue;
-    if (Exit)
-    {
-        if (!MarkerMaterial || Grid.GetCell(Exit->X, Exit->Y) != EMazeCell::Open)
-        {
-            return false;
-        }
-        const FIntPoint Directions[] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
-        for (const FIntPoint Direction : Directions)
-        {
-            const FIntPoint From = *Exit - Direction;
-            if (Grid.GetCell(From.X, From.Y) != EMazeCell::Open)
-            {
-                continue;
-            }
-            if (ExitDirection != FIntPoint::ZeroValue)
-            {
-                return false;
-            }
-            ExitDirection = Direction;
-        }
-        if (ExitDirection == FIntPoint::ZeroValue)
-        {
-            return false;
-        }
-    }
-
-    // The Walls component supplies a centred box mesh shared by all batches.
-    const FVector MeshSize = Walls->GetStaticMesh()->GetBoundingBox().GetSize();
-    if (MeshSize.GetMin() <= 0.0 || Geometry.CellSizeCm <= 0.0 || Geometry.WallHeightCm <= 0.0 ||
-        Geometry.SlabThicknessCm <= 0.0 || Lighting.FixtureWidthCm <= 0.f || Lighting.FixtureDepthCm <= 0.f)
-    {
-        return false;
-    }
     const FVector Scale = FVector(Geometry.CellSizeCm, Geometry.CellSizeCm, Geometry.WallHeightCm) / MeshSize;
     const FVector HalfHeight(0.0, 0.0, Geometry.WallHeightCm * 0.5);
     TArray<FTransform> Instances;
@@ -125,10 +72,75 @@ bool AMazeActor::BuildMaze(const FMazeGrid& Grid, TOptional<FIntPoint> Exit)
             {
                 continue;
             }
-            Instances.Emplace(FQuat::Identity, CellCenterLocal({X, Y}) + HalfHeight, Scale);
+            Instances.Emplace(FQuat::Identity, Geometry.CellCenterLocal({X, Y}) + HalfHeight, Scale);
         }
     }
 
+    return Instances;
+}
+
+// The exit marker faces the only passage into the dead end.
+static TOptional<FIntPoint> FindExitDirection(const FMazeGrid& Grid, FIntPoint Exit)
+{
+    if (Grid.GetCell(Exit.X, Exit.Y) != EMazeCell::Open)
+    {
+        return {};
+    }
+
+    TOptional<FIntPoint> Result;
+    for (const FIntPoint Direction : FMazeGrid::Directions)
+    {
+        const FIntPoint From = Exit - Direction;
+        if (Grid.GetCell(From.X, From.Y) != EMazeCell::Open)
+        {
+            continue;
+        }
+        if (Result)
+        {
+            return {};
+        }
+        Result = Direction;
+    }
+    return Result;
+}
+
+bool AMazeActor::BuildMaze(const FMazeLayout& Layout)
+{
+    const FIntPoint Behind = Layout.Start - Layout.FirstDirection;
+    if (Layout.Grid.GetCell(Behind.X, Behind.Y) != EMazeCell::Wall)
+    {
+        return false;
+    }
+    return BuildMazeInternal(Layout.Grid, Layout.Exit, FMarkerPlacement{Layout.Start, Behind - Layout.Start});
+}
+
+bool AMazeActor::BuildMaze(const FMazeGrid& Grid, TOptional<FIntPoint> Exit)
+{
+    return BuildMazeInternal(Grid, Exit, {});
+}
+
+bool AMazeActor::BuildMazeInternal(const FMazeGrid& Grid, TOptional<FIntPoint> Exit, TOptional<FMarkerPlacement> Start)
+{
+    UStaticMesh* Mesh = Walls->GetStaticMesh();
+    if (bMazeBuilt || Grid.GetWidth() == 0 || !Mesh || !SurfaceMaterial)
+    {
+        return false;
+    }
+
+    const TOptional<FIntPoint> ExitDirection = Exit ? FindExitDirection(Grid, *Exit) : TOptional<FIntPoint>();
+    if (Exit && (!MarkerMaterial || !ExitDirection))
+    {
+        return false;
+    }
+
+    // All batches share the Walls component's centred box.
+    const FVector MeshSize = Mesh->GetBoundingBox().GetSize();
+    if (MeshSize.GetMin() <= 0.0 || Geometry.CellSizeCm <= 0.0 || Geometry.WallHeightCm <= 0.0 ||
+        Geometry.SlabThicknessCm <= 0.0 || Lighting.FixtureWidthCm <= 0.f || Lighting.FixtureDepthCm <= 0.f)
+    {
+        return false;
+    }
+    const TArray<FTransform> Instances = MakeWallTransforms(Grid, Geometry, MeshSize);
     UMaterialInstanceDynamic* Surface = Walls->CreateDynamicMaterialInstance(0, SurfaceMaterial);
     if (!Surface)
     {
@@ -160,13 +172,13 @@ bool AMazeActor::BuildMaze(const FMazeGrid& Grid, TOptional<FIntPoint> Exit)
         const double Z = Slab == Floor ? -ThicknessCm * 0.5 : Geometry.WallHeightCm + ThicknessCm * 0.5;
         Slab->SetRelativeTransform(FTransform(FQuat::Identity,
             FVector(Size.X * 0.5, Size.Y * 0.5, Z), Size / MeshSize));
-        Slab->SetStaticMesh(Walls->GetStaticMesh());
+        Slab->SetStaticMesh(Mesh);
         Slab->SetMaterial(0, Surface);
     }
-    Fixtures->SetStaticMesh(Walls->GetStaticMesh());
+    Fixtures->SetStaticMesh(Mesh);
     Fixtures->SetMaterial(0, Surface);
     const double LightsStart = FPlatformTime::Seconds();
-    PlaceLights(Grid);
+    PlaceLights(Grid, MeshSize);
     const double LightsEnd = FPlatformTime::Seconds();
     UE_LOG(LogMazeActor, Display,
         TEXT("Maze construction CPU: walls=%d lamps=%d wallInstances=%.4f ms wallCollision=%.4f ms ceilingLighting=%.4f ms"),
@@ -174,37 +186,28 @@ bool AMazeActor::BuildMaze(const FMazeGrid& Grid, TOptional<FIntPoint> Exit)
         (CollisionEnd - CollisionStart) * 1000.0, (LightsEnd - LightsStart) * 1000.0);
     if (Exit)
     {
-        PlaceExit(*Exit, ExitDirection);
+        ExitLight = PlaceMarker(EMarker::Exit, {*Exit, *ExitDirection}, MeshSize);
+        PlaceExitTrigger(*Exit);
+    }
+    if (Start)
+    {
+        PlaceMarker(EMarker::Start, *Start, MeshSize);
     }
     bMazeBuilt = true;
     return true;
 }
 
-static void AddMarkerBeam(UInstancedStaticMeshComponent& Marker, const FVector& MeshSize,
+static void AddMarkerBeam(TArray<FTransform>& Beams, const FVector& MeshSize,
     const FVector& Position, const FVector& Size, double Roll = 0.0)
 {
-    Marker.AddInstance(FTransform(FRotator(0.0, 0.0, Roll), Position, Size / MeshSize));
+    Beams.Emplace(FRotator(0.0, 0.0, Roll), Position, Size / MeshSize);
 }
 
-UPointLightComponent* AMazeActor::PlaceMarker(EMarker Kind, FIntPoint Cell, FIntPoint Direction)
+// Model both icons in centimetres so replacing the box mesh preserves their size.
+static TArray<FTransform> MakeMarkerBeams(bool bStart, const FVector& MeshSize)
 {
-    const FVector Center = CellCenterLocal(Cell) + FVector(0.0, 0.0, Geometry.WallHeightCm * 0.5);
-    const FVector Forward(Direction.X, Direction.Y, 0.0);
-    const bool bStart = Kind == EMarker::Start;
-
-    UInstancedStaticMeshComponent* Marker = NewObject<UInstancedStaticMeshComponent>(this, bStart ? TEXT("StartMarker") : TEXT("ExitMarker"));
-    Marker->SetupAttachment(Walls);
-    Marker->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-    Marker->SetCanEverAffectNavigation(false);
-    Marker->SetCastShadow(false);
-    Marker->SetStaticMesh(Walls->GetStaticMesh());
-    Marker->SetMaterial(0, MarkerMaterial);
-    Marker->SetVectorParameterValueOnMaterials(TEXT("Color"), FVector(Markers.Brightness));
-    constexpr double DiamondAngle = 45.0;
-    Marker->SetRelativeLocationAndRotation(Center + Forward * (Geometry.CellSizeCm * 0.5 - Markers.WallOffsetCm),
-        FRotator(0.0, Forward.Rotation().Yaw, bStart ? 0.0 : DiamondAngle));
-    // Model both icons in centimetres so replacing the box mesh preserves their size.
-    const FVector MeshSize = Walls->GetStaticMesh()->GetBoundingBox().GetSize();
+    TArray<FTransform> Beams;
+    Beams.Reserve(bStart ? 6 : 5);
     constexpr double Stroke = 8.0;
     if (bStart)
     {
@@ -223,11 +226,11 @@ UPointLightComponent* AMazeActor::PlaceMarker(EMarker Kind, FIntPoint Cell, FInt
         const FVector RoofSize(7.0, Length, Stroke);
         for (double Side : {-1.0, 1.0})
         {
-            AddMarkerBeam(*Marker, MeshSize, {0.0, Side * RoofOffset, RoofHeight}, RoofSize, Side * RoofAngle);
-            AddMarkerBeam(*Marker, MeshSize, {0.0, Side * PostOffset, PostHeight}, PostSize);
+            AddMarkerBeam(Beams, MeshSize, {0.0, Side * RoofOffset, RoofHeight}, RoofSize, Side * RoofAngle);
+            AddMarkerBeam(Beams, MeshSize, {0.0, Side * PostOffset, PostHeight}, PostSize);
         }
-        AddMarkerBeam(*Marker, MeshSize, BasePosition, BaseSize);
-        AddMarkerBeam(*Marker, MeshSize, DoorPosition, DoorSize);
+        AddMarkerBeam(Beams, MeshSize, BasePosition, BaseSize);
+        AddMarkerBeam(Beams, MeshSize, DoorPosition, DoorSize);
     }
     else
     {
@@ -235,13 +238,34 @@ UPointLightComponent* AMazeActor::PlaceMarker(EMarker Kind, FIntPoint Cell, FInt
         const FVector CoreSize(7.0, 27.0, 27.0);
         const FVector UprightSize(6.0, Stroke, 2.0 * FrameOffset + Stroke);
         const FVector CrossSize(6.0, 2.0 * FrameOffset - Stroke, Stroke);
-        AddMarkerBeam(*Marker, MeshSize, FVector::ZeroVector, CoreSize);
+        AddMarkerBeam(Beams, MeshSize, FVector::ZeroVector, CoreSize);
         for (double Side : {-FrameOffset, FrameOffset})
         {
-            AddMarkerBeam(*Marker, MeshSize, {0.0, Side, 0.0}, UprightSize);
-            AddMarkerBeam(*Marker, MeshSize, {0.0, 0.0, Side}, CrossSize);
+            AddMarkerBeam(Beams, MeshSize, {0.0, Side, 0.0}, UprightSize);
+            AddMarkerBeam(Beams, MeshSize, {0.0, 0.0, Side}, CrossSize);
         }
     }
+    return Beams;
+}
+
+UPointLightComponent* AMazeActor::PlaceMarker(EMarker Kind, const FMarkerPlacement& Placement, const FVector& MeshSize)
+{
+    const FVector Center = Geometry.CellCenterLocal(Placement.Cell) + FVector(0.0, 0.0, Geometry.WallHeightCm * 0.5);
+    const FVector Forward(Placement.Direction.X, Placement.Direction.Y, 0.0);
+    const bool bStart = Kind == EMarker::Start;
+
+    UInstancedStaticMeshComponent* Marker = NewObject<UInstancedStaticMeshComponent>(this, bStart ? TEXT("StartMarker") : TEXT("ExitMarker"));
+    Marker->SetupAttachment(Walls);
+    Marker->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    Marker->SetCanEverAffectNavigation(false);
+    Marker->SetCastShadow(false);
+    Marker->SetStaticMesh(Walls->GetStaticMesh());
+    Marker->SetMaterial(0, MarkerMaterial);
+    Marker->SetVectorParameterValueOnMaterials(TEXT("Color"), FVector(Markers.Brightness));
+    constexpr double DiamondAngle = 45.0;
+    Marker->SetRelativeLocationAndRotation(Center + Forward * (Geometry.CellSizeCm * 0.5 - Markers.WallOffsetCm),
+        FRotator(0.0, Forward.Rotation().Yaw, bStart ? 0.0 : DiamondAngle));
+    Marker->AddInstances(MakeMarkerBeams(bStart, MeshSize), /*bShouldReturnIndices=*/false);
     Marker->RegisterComponent();
 
     UPointLightComponent* Light = NewObject<UPointLightComponent>(this, bStart ? TEXT("StartLight") : TEXT("ExitLight"));
@@ -257,9 +281,8 @@ UPointLightComponent* AMazeActor::PlaceMarker(EMarker Kind, FIntPoint Cell, FInt
     return Light;
 }
 
-void AMazeActor::PlaceExit(FIntPoint Cell, FIntPoint Direction)
+void AMazeActor::PlaceExitTrigger(FIntPoint Cell)
 {
-    ExitLight = PlaceMarker(EMarker::Exit, Cell, Direction);
     UBoxComponent* Trigger = NewObject<UBoxComponent>(this, TEXT("ExitTrigger"));
     Trigger->SetupAttachment(Walls);
     // Keep the trigger within reach of a grounded player even under a high ceiling.
@@ -267,7 +290,7 @@ void AMazeActor::PlaceExit(FIntPoint Cell, FIntPoint Direction)
     constexpr double MaxTriggerClearanceCm = 50.0;
     const double CenterHeight = FMath::Min(Geometry.WallHeightCm * 0.5,
         Markers.TriggerHalfHeightCm + MaxTriggerClearanceCm);
-    Trigger->SetRelativeLocation(CellCenterLocal(Cell) + FVector(0.0, 0.0, CenterHeight));
+    Trigger->SetRelativeLocation(Geometry.CellCenterLocal(Cell) + FVector(0.0, 0.0, CenterHeight));
     Trigger->InitBoxExtent(FVector(HalfWidth, HalfWidth, Markers.TriggerHalfHeightCm));
     Trigger->SetCanEverAffectNavigation(false);
     Trigger->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
@@ -292,56 +315,61 @@ void AMazeActor::OnExitOverlap(UPrimitiveComponent* Trigger, AActor* OtherActor,
     UE_LOG(LogMazeActor, Display, TEXT("Maze exit reached"));
 }
 
-void AMazeActor::PlaceLights(const FMazeGrid& Grid)
+static bool IsJunction(const FMazeGrid& Grid, FIntPoint Cell)
 {
-    constexpr int32 JunctionDegree = 3;
-    const int32 Radius = Lighting.SpacingRadiusCells;
-    // Visit junctions first. Mark nearby cells on both axes
-    // around each lamp so placement stays linear in the grid area.
-    TArray<FIntPoint> Candidates;
-    TArray<FIntPoint> Passages;
-    for (int32 Y = 0; Y < Grid.GetHeight(); ++Y)
+    int32 Degree = 0;
+    for (const FIntPoint Direction : FMazeGrid::Directions)
     {
-        for (int32 X = 0; X < Grid.GetWidth(); ++X)
-        {
-            if (Grid.GetCell(X, Y) != EMazeCell::Open)
-            {
-                continue;
-            }
-            const int32 Degree = (Grid.GetCell(X - 1, Y) == EMazeCell::Open)
-                + (Grid.GetCell(X + 1, Y) == EMazeCell::Open)
-                + (Grid.GetCell(X, Y - 1) == EMazeCell::Open)
-                + (Grid.GetCell(X, Y + 1) == EMazeCell::Open);
-            (Degree >= JunctionDegree ? Candidates : Passages).Emplace(X, Y);
-        }
+        const FIntPoint Neighbor = Cell + Direction;
+        Degree += Grid.GetCell(Neighbor.X, Neighbor.Y) == EMazeCell::Open;
     }
+    return Degree >= 3;
+}
 
-    Candidates.Append(Passages);
+static TArray<FIntPoint> SelectLampCells(const FMazeGrid& Grid, int32 Radius)
+{
+    TArray<FIntPoint> Cells;
     TBitArray<> Covered(false, Grid.GetWidth() * Grid.GetHeight());
-    TArray<FTransform> Lamps;
-    const FVector FixtureSize(Lighting.FixtureWidthCm, Lighting.FixtureWidthCm, Lighting.FixtureDepthCm);
-    const FVector FixtureScale = FixtureSize / Walls->GetStaticMesh()->GetBoundingBox().GetSize();
-    const FRotator Down = FVector::DownVector.Rotation();
-    for (FIntPoint Cell : Candidates)
+    // Keep row-major order within each pass. The second pass skips all junctions
+    // because each one was either selected or already covered in the first.
+    for (bool bJunctionsOnly : {true, false})
     {
-        if (Covered[Grid.GetIndex(Cell.X, Cell.Y)])
+        for (int32 Y = 0; Y < Grid.GetHeight(); ++Y)
         {
-            continue;
-        }
-        for (int32 Y = Cell.Y - Radius; Y <= Cell.Y + Radius; ++Y)
-        {
-            for (int32 X = Cell.X - Radius; X <= Cell.X + Radius; ++X)
+            for (int32 X = 0; X < Grid.GetWidth(); ++X)
             {
-                const int32 Index = Grid.GetIndex(X, Y);
-                if (Index == INDEX_NONE)
+                if (Grid.GetCell(X, Y) != EMazeCell::Open || Covered[Grid.GetIndex(X, Y)] ||
+                    (bJunctionsOnly && !IsJunction(Grid, {X, Y})))
                 {
                     continue;
                 }
-                Covered[Index] = true;
+
+                Cells.Emplace(X, Y);
+                const int32 Left = FMath::Max(0, X - Radius);
+                const int32 Right = FMath::Min(Grid.GetWidth() - 1, X + Radius);
+                const int32 Bottom = FMath::Min(Grid.GetHeight() - 1, Y + Radius);
+                for (int32 Row = FMath::Max(0, Y - Radius); Row <= Bottom; ++Row)
+                {
+                    Covered.SetRange(Grid.GetIndex(Left, Row), Right - Left + 1, true);
+                }
             }
         }
+    }
+    return Cells;
+}
 
-        const FVector Top = CellCenterLocal(Cell) + FVector(0.0, 0.0, Geometry.WallHeightCm);
+void AMazeActor::PlaceLights(const FMazeGrid& Grid, const FVector& MeshSize)
+{
+    const int32 Radius = FMath::Clamp(Lighting.SpacingRadiusCells, 0, FMath::Max(Grid.GetWidth(), Grid.GetHeight()));
+    const TArray<FIntPoint> Cells = SelectLampCells(Grid, Radius);
+    TArray<FTransform> Lamps;
+    Lamps.Reserve(Cells.Num());
+    const FVector FixtureSize(Lighting.FixtureWidthCm, Lighting.FixtureWidthCm, Lighting.FixtureDepthCm);
+    const FVector FixtureScale = FixtureSize / MeshSize;
+    const FRotator Down = FVector::DownVector.Rotation();
+    for (const FIntPoint Cell : Cells)
+    {
+        const FVector Top = Geometry.CellCenterLocal(Cell) + FVector(0.0, 0.0, Geometry.WallHeightCm);
         Lamps.Emplace(FQuat::Identity, Top - FVector(0.0, 0.0, FixtureSize.Z * 0.5), FixtureScale);
         USpotLightComponent* Light = NewObject<USpotLightComponent>(this);
         Light->SetupAttachment(Walls);

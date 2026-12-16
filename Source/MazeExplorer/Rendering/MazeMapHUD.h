@@ -91,8 +91,11 @@ public:
     bool IsMapVisible() const { return GetVisibleMap() != nullptr; }
 
 private:
-    void DrawMapHint(float RightEdge, float Top);
+    void DrawMapHint(const APawn& Pawn, float RightEdge, float Top);
 
+    TWeakObjectPtr<const APawn> HintPawn;
+    FString MapHint;
+    FString MapTitle;
     bool bVisible = false;
     int32 Side = 0;
     TFuture<std::vector<uint8>> Pending;

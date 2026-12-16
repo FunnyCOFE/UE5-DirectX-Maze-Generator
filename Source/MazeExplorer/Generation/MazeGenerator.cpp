@@ -27,7 +27,6 @@ bool MazeGenerator::TryGenerate(int32 Width, int32 Height, int32 Seed, FMazeLayo
         return false;
     }
 
-    const FIntPoint Directions[] = {{1, 0}, {0, 1}, {-1, 0}, {0, -1}};
     FRandomStream Random(Seed);
     TArray<FIntPoint> Stack;
     Stack.Push(Layout.Start);
@@ -36,9 +35,9 @@ bool MazeGenerator::TryGenerate(int32 Width, int32 Height, int32 Seed, FMazeLayo
     while (!Stack.IsEmpty())
     {
         const FIntPoint Room = Stack.Last();
-        FIntPoint Choices[UE_ARRAY_COUNT(Directions)];
+        FIntPoint Choices[UE_ARRAY_COUNT(FMazeGrid::Directions)];
         int32 Count = 0;
-        for (const FIntPoint Direction : Directions)
+        for (const FIntPoint Direction : FMazeGrid::Directions)
         {
             // Only rooms are two steps away. A solid room has never been visited.
             const FIntPoint Next = Room + Direction * RoomStride;

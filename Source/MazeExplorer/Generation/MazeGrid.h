@@ -2,6 +2,7 @@
 
 #include "CoreTypes.h"
 #include "Containers/Array.h"
+#include "Math/IntPoint.h"
 
 enum class EMazeCell : uint8
 {
@@ -14,6 +15,9 @@ enum class EMazeCell : uint8
 class FMazeGrid
 {
 public:
+    // Seeded generation depends on this order.
+    inline static const FIntPoint Directions[] = {{1, 0}, {0, 1}, {-1, 0}, {0, -1}};
+
     // Start empty. Positive dimensions must fit the int32 cell count of TArray.
     // Success resets every cell to Wall. Failure leaves the previous grid intact.
     [[nodiscard]] bool TryInitialize(int32 InWidth, int32 InHeight)

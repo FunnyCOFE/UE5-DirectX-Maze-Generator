@@ -23,6 +23,8 @@ struct FMazeGeometrySettings
 
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Geometry", meta = (ClampMin="1"))
     double SlabThicknessCm = 20.0;
+
+    FVector CellCenterLocal(FIntPoint Cell) const;
 };
 
 USTRUCT(BlueprintType)
@@ -131,11 +133,17 @@ public:
     [[nodiscard]] bool BuildMaze(const FMazeGrid& Grid, TOptional<FIntPoint> Exit = {});
 
 private:
-    FVector CellCenterLocal(FIntPoint Cell) const;
-    void PlaceLights(const FMazeGrid& Grid);
     enum class EMarker { Start, Exit };
-    UPointLightComponent* PlaceMarker(EMarker Kind, FIntPoint Cell, FIntPoint Direction);
-    void PlaceExit(FIntPoint Cell, FIntPoint Direction);
+    struct FMarkerPlacement
+    {
+        FIntPoint Cell;
+        FIntPoint Direction;
+    };
+
+    bool BuildMazeInternal(const FMazeGrid& Grid, TOptional<FIntPoint> Exit, TOptional<FMarkerPlacement> Start);
+    void PlaceLights(const FMazeGrid& Grid, const FVector& MeshSize);
+    UPointLightComponent* PlaceMarker(EMarker Kind, const FMarkerPlacement& Placement, const FVector& MeshSize);
+    void PlaceExitTrigger(FIntPoint Cell);
 
     UFUNCTION()
     void OnExitOverlap(UPrimitiveComponent* Trigger, AActor* OtherActor, UPrimitiveComponent* OtherComponent,

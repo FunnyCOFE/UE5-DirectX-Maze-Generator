@@ -139,6 +139,8 @@ bool FMazeWallsTest::RunTest(const FString& Parameters)
         }
     }
 
+    TestFalse(TEXT("Reject a wall as the exit"), Maze->BuildMaze(Grid, FIntPoint(0, 0)));
+    TestFalse(TEXT("Reject an exit with two open neighbors"), Maze->BuildMaze(Grid, FIntPoint(2, 1)));
     UInstancedStaticMeshComponent* Walls = Cast<UInstancedStaticMeshComponent>(Maze->GetRootComponent());
     if (!TestNotNull(TEXT("Wall component"), Walls) || !TestTrue(TEXT("Build walls"), Maze->BuildMaze(Grid)))
     {
@@ -427,6 +429,13 @@ bool FMazeInteriorTest::RunTest(const FString& Parameters)
         Maze->Destroy();
         return false;
     }
+
+    UInstancedStaticMeshComponent* Fixtures = CastChecked<UInstancedStaticMeshComponent>(
+        Maze->GetDefaultSubobjectByName(TEXT("Fixtures")));
+    FTransform FirstLamp;
+    TestTrue(TEXT("The T-junction gets the first lamp before nearby passages"),
+        Fixtures->GetInstanceTransform(0, FirstLamp, /*bWorldSpace=*/true) &&
+        FVector::Dist2D(FirstLamp.GetLocation(), Maze->CellToWorld({11, 5})) < 0.1);
 
     const FVector Start = Character->GetActorLocation();
     const FRotator View = Player->GetControlRotation();

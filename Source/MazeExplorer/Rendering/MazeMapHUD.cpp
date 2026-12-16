@@ -42,9 +42,10 @@ static MazeMapD3D12::Color ToMapColor(FColor Color)
 
 void AMazeMapHUD::ToggleMap()
 {
-    if (bVisible || MapTexture || Pending.IsValid())
+    if (MapTexture || Pending.IsValid())
     {
         bVisible = !bVisible;
+        HintPawn.Reset();
         return;
     }
 #if PLATFORM_WINDOWS
@@ -61,7 +62,9 @@ void AMazeMapHUD::ToggleMap()
     }
     const FMazeLayout& Layout = Mode->GetLayout();
     Side = Layout.Grid.GetWidth();
+    MapTitle = FString::Printf(TEXT("DX12    /    %d x %d"), Side, Side);
     std::vector<MazeMapD3D12::Instance> Cells;
+    Cells.reserve(Side * Side / 2);
     for (int32 Y = 0; Y < Side; ++Y)
     {
         for (int32 X = 0; X < Side; ++X)
@@ -128,13 +131,15 @@ void AMazeMapHUD::DrawHUD()
         MapTexture->Filter = TF_Bilinear;
         MapTexture->UpdateResource();
     }
-    if (!GetVisibleMap() || !Canvas || !PlayerOwner || !PlayerOwner->GetPawn())
+    if (!GetVisibleMap() || !Canvas || !PlayerOwner)
     {
         return;
     }
 
+    const APawn* Pawn = PlayerOwner->GetPawn();
     const AMazeGameMode* Mode = GetWorld()->GetAuthGameMode<AMazeGameMode>();
-    if (!Mode || !Mode->Maze)
+    const AMazeActor* Maze = Mode ? Mode->Maze.Get() : nullptr;
+    if (!Pawn || !Maze)
     {
         return;
     }
@@ -150,51 +155,65 @@ void AMazeMapHUD::DrawHUD()
     DrawRect(Style.FrameColor, Left - Style.Border, HeaderTop,
         Size + 2.f * Style.Border, Size + HeaderHeight + Style.Border);
     DrawRect(Style.TextColor, Left - Style.Border, HeaderTop, AccentWidth, HeaderHeight - Style.Border);
-    DrawText(FString::Printf(TEXT("DX12    /    %d x %d"), Side, Side), Style.TextColor, Left + TextInset, TextTop);
+    DrawText(MapTitle, Style.TextColor, Left + TextInset, TextTop);
     if (Size > Style.MinHintSize)
     {
-        DrawMapHint(Left + Size - TextInset, TextTop);
+        DrawMapHint(*Pawn, Left + Size - TextInset, TextTop);
     }
     DrawTextureSimple(MapTexture, Left, Top, Size / MazeMapD3D12::Resolution);
 
-    const FTransform Transform = Mode->Maze->GetActorTransform();
-    const FVector Position = Transform.InverseTransformPosition(PlayerOwner->GetPawn()->GetActorLocation());
-    const double PixelsPerCm = Size / (Side * Mode->Maze->Geometry.CellSizeCm);
+    const FTransform& Transform = Maze->GetActorTransform();
+    const FVector Position = Transform.InverseTransformPosition(Pawn->GetActorLocation());
+    const double PixelsPerCm = Size / (Side * Maze->Geometry.CellSizeCm);
     const FVector2D Center = FVector2D(Left, Top) + FVector2D(Position) * PixelsPerCm;
     const double Yaw = PlayerOwner->GetControlRotation().Yaw - Transform.Rotator().Yaw;
     const FVector2D Forward = FVector2D(1.0, 0.0).GetRotated(Yaw);
     const FVector2D Right(-Forward.Y, Forward.X);
     const FVector2D Tip = Center + Forward * Style.ArrowLength;
+    const FVector2D Rear = Center - Forward * Style.ArrowRearOffset;
+    const FVector2D Offset = Right * Style.ArrowHalfWidth;
+    const FVector2D Wings[] = {Rear - Offset, Rear + Offset};
     for (bool bOutline : {true, false})
     {
         const FLinearColor Color = bOutline ? Style.FrameColor : Style.ArrowColor;
         const float Width = bOutline ? Style.ArrowOutlineWidth : Style.ArrowWidth;
-        for (float Sign : {-1.f, 1.f})
+        for (const FVector2D& Wing : Wings)
         {
-            const FVector2D Wing = Center - Forward * Style.ArrowRearOffset + Right * (Style.ArrowHalfWidth * Sign);
             DrawLine(Tip.X, Tip.Y, Wing.X, Wing.Y, Color, Width);
         }
     }
 }
 
-void AMazeMapHUD::DrawMapHint(float RightEdge, float Top)
+static FString FindMapHint(const APawn& Pawn)
 {
-    const AMazeCharacter* Character = Cast<AMazeCharacter>(PlayerOwner->GetPawn());
+    const AMazeCharacter* Character = Cast<AMazeCharacter>(&Pawn);
     if (!Character || !Character->InputContext || !Character->ToggleMapAction)
     {
-        return;
+        return {};
     }
 
     for (const auto& Mapping : Character->InputContext->GetMappings())
     {
-        if (Mapping.Action != Character->ToggleMapAction)
+        if (Mapping.Action == Character->ToggleMapAction)
         {
-            continue;
+            return FString::Printf(TEXT("[%s]"), *Mapping.Key.GetDisplayName().ToString());
         }
-        const FString Hint = FString::Printf(TEXT("[%s]"), *Mapping.Key.GetDisplayName().ToString());
-        float Width, Height;
-        GetTextSize(Hint, Width, Height);
-        DrawText(Hint, MapSettings.TextColor, RightEdge - Width, Top);
+    }
+    return {};
+}
+
+void AMazeMapHUD::DrawMapHint(const APawn& Pawn, float RightEdge, float Top)
+{
+    if (HintPawn.Get() != &Pawn)
+    {
+        MapHint = FindMapHint(Pawn);
+        HintPawn = &Pawn;
+    }
+    if (MapHint.IsEmpty())
+    {
         return;
     }
+    float Width, Height;
+    GetTextSize(MapHint, Width, Height);
+    DrawText(MapHint, MapSettings.TextColor, RightEdge - Width, Top);
 }
