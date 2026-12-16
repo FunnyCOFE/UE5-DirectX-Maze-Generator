@@ -4,6 +4,7 @@
 #include "EngineUtils.h"
 #include "GameFramework/PlayerStart.h"
 #include "Generation/MazeGenerator.h"
+#include "HAL/PlatformTime.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "Player/MazeCharacter.h"
@@ -109,18 +110,24 @@ void AMazeGameMode::InitGame(const FString& MapName, const FString& Options, FSt
     };
 
     FMazeLayout Layout;
+    const double GenerationStart = FPlatformTime::Seconds();
     if (!MazeGenerator::TryGenerate(Launch.Size, Launch.Size, Seed, Layout))
     {
         Fail(TEXT("Could not generate the grid"));
         return;
     }
 
+    const double BuildStart = FPlatformTime::Seconds();
     Maze = World->SpawnActor<AMazeActor>();
     if (!Maze || !Maze->BuildMaze(Layout))
     {
         Fail(TEXT("Could not spawn or build the maze"));
         return;
     }
+
+    const double BuildEnd = FPlatformTime::Seconds();
+    UE_LOG(LogMazeGame, Display, TEXT("Maze CPU time: generation=%.4f ms spawnAndBuild=%.4f ms"),
+        (BuildStart - GenerationStart) * 1000, (BuildEnd - BuildStart) * 1000);
 
     const FIntPoint Next = Layout.Start + Layout.FirstDirection;
     if (Layout.Grid.GetCell(Layout.Start.X, Layout.Start.Y) != EMazeCell::Open ||

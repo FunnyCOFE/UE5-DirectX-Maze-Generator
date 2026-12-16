@@ -13,10 +13,12 @@
 #include "GameFramework/PlayerStart.h"
 #include "HAL/FileManager.h"
 #include "Kismet/GameplayStatics.h"
+#include "Misc/App.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Crc.h"
 #include "Misc/Parse.h"
+#include "ProfilingDebugging/CsvProfiler.h"
 #include "Rendering/MazeActor.h"
 #include "Tests/AutomationCommon.h"
 #include "UnrealClient.h"
@@ -164,6 +166,11 @@ static void CheckMazeWorld(FAutomationTestBase& Test, UWorld* World)
         *World->GetName(), Mazes.Num(), Starts.Num(), Walls->GetInstanceCount(),
         FCrc::MemCrc32(Occupied.GetData(), Occupied.Num()), *Marker.ToString(), *Pawn.ToString(),
         *Eye.ToString(), View.Yaw));
+    TInlineComponentArray<UInstancedStaticMeshComponent*> Batches(Maze);
+    for (const auto* Batch : Batches)
+    {
+        Test.AddInfo(FString::Printf(TEXT("ISM %s instances=%d"), *Batch->GetName(), Batch->GetInstanceCount()));
+    }
 
     // Finish each PIE session before starting the next one in the same editor process.
     if (World->WorldType == EWorldType::PIE)
@@ -185,6 +192,50 @@ bool FMazeLaunchTest::RunTest(const FString& Parameters)
     UWorld* World = GEngine->GetCurrentPlayWorld();
     CheckMazeWorld(*this, World);
     FString Directory;
+#if CSV_PROFILER
+    if (FParse::Param(FCommandLine::Get(), TEXT("MazeProfile")))
+    {
+        // Seed zero has east-facing corridors at (1,1) and (13,15) on both grids.
+        const auto Options = FMazeLaunchOptions::Parse(FCommandLine::Get());
+        if (HasAnyErrors() || !FApp::CanEverRender() || !Options.Seed || *Options.Seed != 0 ||
+            (Options.Size != Options.DefaultSize && Options.Size != Options.MaxSize) ||
+            !FParse::Value(FCommandLine::Get(), TEXT("ReportExportPath="), Directory))
+        {
+            AddError(TEXT("MazeProfile requires a rendered launch, MazeSeed=0, size 31 or 101 and ReportExportPath"));
+            return false;
+        }
+        APlayerController* Player = World->GetFirstPlayerController();
+        ACharacter* Character = Player->GetCharacter();
+        const FVector Start = Character->GetActorLocation();
+        ADD_LATENT_AUTOMATION_COMMAND(FWaitForShadersToFinishCompilingInGame());
+        auto Profile = [this, Player, Directory](FString Name, FVector Position) {
+            ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Player, Position] {
+                Player->GetCharacter()->SetActorLocation(Position, false, nullptr, ETeleportType::TeleportPhysics);
+                return true;
+            }));
+            ADD_LATENT_AUTOMATION_COMMAND(FWaitForEngineFramesCommand(120));
+            ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, Player, Directory, Name, Position] {
+                FVector Eye;
+                FRotator View;
+                Player->GetPlayerViewPoint(Eye, View);
+                AddInfo(FString::Printf(TEXT("%s eye=%s view=%s"), *Name, *Eye.ToString(), *View.ToString()));
+                TestTrue(Name + TEXT(" camera on target"), FVector::Dist2D(Eye, Position) < 0.1 && View.IsNearlyZero());
+                FCsvProfiler::Get()->BeginCapture(360, Directory, Name);
+                return true;
+            }));
+            ADD_LATENT_AUTOMATION_COMMAND(FUntilCommand([Directory, Name] {
+                return !FCsvProfiler::IsCapturing() && !FCsvProfiler::Get()->IsWritingFile()
+                    && IFileManager::Get().FileSize(*(Directory / (Name + TEXT(".csv")))) > 0;
+            }, [this] { AddError(TEXT("CSV capture timed out")); return true; }, 60.0f));
+        };
+        Profile(TEXT("Spawn"), Start);
+        Profile(TEXT("Interior"), Start + FVector(12, 14, 0) * AMazeActor::CellSizeCm);
+        ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Character, Start] {
+            Character->SetActorLocation(Start, false, nullptr, ETeleportType::TeleportPhysics);
+            return true;
+        }));
+    }
+#endif
     if (FParse::Param(FCommandLine::Get(), TEXT("MazeStartCapture")) &&
         FParse::Value(FCommandLine::Get(), TEXT("ReportExportPath="), Directory))
     {

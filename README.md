@@ -1,0 +1,71 @@
+# Procedural Maze Explorer
+
+Explore a sealed, randomly generated maze in first person. Each launch starts you facing an open passage. Turn around to see the amber house at the start. Find the blue diamond and enter its cell to turn the light green. You can keep exploring after that.
+
+## Play the local build
+
+On 64-bit Windows, run **`Builds\Win64\MazeExplorer.exe`**. Keep the entire `Win64` directory together, including `Engine` and `MazeExplorer`. The game runs independently of the editor. Use a DirectX 12 capable GPU with a current driver and the x64 Visual C++ runtime. The build is for local single-player review.
+
+| Input | Action |
+| --- | --- |
+| W / S | Walk forward / backward |
+| A / D | Strafe left / right |
+| Mouse | Turn and look up or down |
+| Alt+F4 | Close the game |
+
+Movement follows your horizontal heading even when looking up. Diagonals are speed limited. There is no jump, menu or HUD. Relaunch for a new random seed. Layouts can repeat by chance.
+
+## Build from source
+
+Use Windows PowerShell from the directory containing [MazeExplorer.uproject](MazeExplorer.uproject). Close the editor first. The tested setup was Windows 11 x64, UE 5.9.0 with Win64 support, MSVC 14.50 and Windows SDK 10.0.22621.0. Install Visual Studio's **Game development with C++** workload and the Unreal prerequisites. Allow writes to Unreal's per-user logs and caches. Enhanced Input ships with the engine and is enabled in the project.
+
+Start in an empty, short writable path with the project file, `Config`, `Content`, `Source` and `Scripts` from the same revision. Include `Content/Materials/M_Maze.uasset`. No generated solution, local caches, asset generation or existing binaries are needed. Keep `Tools` and `docs` for reference. Adjust the engine path below if needed.
+
+```powershell
+$engine = 'C:\Program Files\Epic Games\UE_5.9\Engine'
+$project = "$PWD\MazeExplorer.uproject"
+$archive = "$PWD\Builds\Win64"
+& "$engine\Build\BatchFiles\RunUAT.bat" BuildCookRun `
+    "-project=$project" -noP4 -unattended -utf8output -platform=Win64 `
+    -clientconfig=Development -build -cook -map=/Engine/Maps/Entry `
+    -stage -pak -iostore -package -archive "-archivedirectory=$archive" -UbtArgs=-NoUBA
+if ($LASTEXITCODE) { throw 'Win64 packaging failed' }
+```
+
+Unreal Automation Tool builds the editor and native game targets, cooks Entry and its dependencies, stages the build under `Saved\StagedBuilds\Windows`, then packages and archives it. Look for `BUILD SUCCESSFUL`. The archive's `Manifest_UFSFiles_Win64.txt` should include Entry, Cube, BasicShapeMaterial and M_Maze. Development includes the client automation suite. Keep generated builds and reports out of source control.
+
+## Verify the archive
+
+Run the following from the same project root after packaging, with the editor closed.
+
+```powershell
+.\Scripts\Test-MazePackage.ps1
+```
+
+[The check script](Scripts/Test-MazePackage.ps1) launches the archived executable three times. It checks JSON counts and log errors because Unreal can exit with code zero even when no tests match.
+
+| Run | Expected observations |
+| --- | --- |
+| Headless | 16 passed with NullRHI at size 101, seed 0. Expect 5,202 walls. |
+| Rendered | 16 passed on offscreen D3D12 at 960×600, default size 31. Expect 512 walls and 12 PNGs. |
+| Relaunch | Boot.Launch passes with a different wall layout CRC from Rendered. Both launches omit the seed. |
+
+Open the printed folder under `Saved\PackageChecks` for logs, per-run `index.json` and screenshots. Compare `Rendered/Start.png` with `Relaunch/Start.png`. Similar first corridors are possible. The CRC covers the full wall grid. Check the floor, ceiling, junctions and turns for continuous surfaces, readable lighting and missing materials. Compare the blue light in `Approach.png` with green in `Completed.png`.
+
+The [C++ tests](Source/MazeExplorer/Tests) check grid bounds, determinism, connectivity, sealed edges, startup, mesh placement and collision. They send mouse deltas and key events through the game viewport. The movement and collision tests use controlled passages for repeatable measurements. For a hands-on check, launch normally, turn and strafe, walk into a wall, then hold W+D into a corner. You should stay grounded inside the maze and be able to back away.
+
+## Replay a layout
+
+```powershell
+.\Builds\Win64\MazeExplorer.exe -windowed -MazeSize=5 -MazeSeed=-2147483648 -MazePreview
+```
+
+The optional debug switches accept a square side of 5–101 cells (default 31) and a signed 32-bit seed. Preview writes ASCII rows to the game log under `Builds\Win64\MazeExplorer\Saved\Logs`. Use the same build, size and seed to reproduce a layout. See [launch options and sample grid](docs/maze-launch.md).
+
+## How it works
+
+- [Game mode](Source/MazeExplorer/Game/MazeGameMode.cpp) generates once in `InitGame`, builds one maze actor and replaces the play world's start with one facing the first passage. The engine's blank `/Engine/Maps/Entry` stays unchanged. For a blank baseline, launch the executable with `/Engine/Maps/Entry?game=/Script/Engine.GameModeBase`.
+- [Generation](Source/MazeExplorer/Generation/MazeGenerator.cpp) uses seeded, iterative randomized depth-first search. Starting at (1,1) in a solid grid, choose an unvisited interior room two cells away, open it and the intervening wall, then push it. Pop at dead ends. Each new room has one parent, so the passages form a connected tree with a closed perimeter. The first deepest room is a farthest reachable exit. For width W and height H, generation takes **O(W × H) time and space**, including the grid and worst-case stack. Each room is pushed and popped once, checking at most four directions per step.
+- [Rendering](Source/MazeExplorer/Rendering/MazeActor.cpp) uses 2 m cells and 3 m walls. One instanced static mesh component batches blocking engine cubes. A continuous floor supports the capsule. The ceiling, fixtures and markers are visual. Static geometry is built once. Instancing limits actor and draw overhead, while collision bodies and individual lights still cost setup time and memory.
+- **Visual bonuses** include the original [procedural surface shader](Tools/MazeSurface.hlsl) baked into the material asset, ceiling lamps, amber start and a one-shot blue-to-green exit. Maze-relative coordinates maintain texture scale. Junctions get lighting priority, spotlights fade by 30 m and cast no shadows. Geometry and light placement scan the grid with bounded work per cell. Large layouts can still hitch.
+- [Player](Source/MazeExplorer/Player/MazeCharacter.cpp) creates Enhanced Input mappings in C++, clamps pitch to ±85° and uses CharacterMovement for walking and capsule collision.

@@ -4,6 +4,7 @@
 /Intermediate/
 /Saved/
 /Builds/
+/Build/Windows/FileOpenOrder/*.log
 /Plugins/**/Binaries/
 /Plugins/**/Intermediate/
 /Content/Developers/
