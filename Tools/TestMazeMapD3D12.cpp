@@ -20,14 +20,14 @@ int main()
         return 1;
     }
 
-    const Palette Colors{{0.035f, 0.075f, 0.12f, 1}, {0.35f, 0.72f, 0.76f, 1},
-        {1, 0.65f, 0.16f, 1}, {0.04f, 0.37f, 1, 1}, {0.90f, 1, 1, 1}, 0.46f};
+    const Palette Colors{{0.035f, 0.075f, 0.12f, 1.f}, {0.35f, 0.72f, 0.76f, 1.f},
+        {1.f, 0.65f, 0.16f, 1.f}, {0.04f, 0.37f, 1.f, 1.f}, {0.90f, 1.f, 1.f, 1.f}, 0.46f};
     for (unsigned Side : {5u, 31u, 101u})
     {
         const float End = float(Side - 2);
         std::vector<uint8_t> Pixels;
         const HRESULT Result = Render(Device.Get(), Side,
-            {{1, 1, Tile::Start}, {2, 1, Tile::Passage}, {End, End, Tile::Exit}}, Colors, Pixels);
+            {{1.f, 1.f, Tile::Start}, {2.f, 1.f, Tile::Passage}, {End, End, Tile::Exit}}, Colors, Pixels);
         if (FAILED(Result) || Pixels.size() != Resolution * Resolution * 4)
         {
             std::printf("Render failed at %u (0x%08lx)\n", Side, Result);
@@ -41,7 +41,7 @@ int main()
             {
                 const unsigned U = (2 * X + 1) * Resolution / (2 * Side);
                 const unsigned V = (2 * Y + 1) * Resolution / (2 * Side);
-                const auto* P = Pixels.data() + 4 * (V * Resolution + U);
+                const uint8_t* P = Pixels.data() + 4 * (V * Resolution + U);
                 const bool Match = X == 1 && Y == 1 ? P[0] > 240 && P[2] < 60 :
                     X == 2 && Y == 1 ? P[0] < 120 && P[1] > 160 && P[2] > 170 :
                     X == Side - 2 && Y == Side - 2 ? P[0] > 200 && P[2] > 240 :

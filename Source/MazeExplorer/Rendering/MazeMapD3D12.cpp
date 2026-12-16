@@ -110,7 +110,7 @@ long Render(ID3D12Device* Device, unsigned Side, const std::vector<Instance>& Ce
     const D3D12_DESCRIPTOR_HEAP_DESC RTVDesc = {D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 1, D3D12_DESCRIPTOR_HEAP_FLAG_NONE, 0};
     ComPtr<ID3D12DescriptorHeap> RTVHeap;
     MAP_DX_CHECK(Device->CreateDescriptorHeap(&RTVDesc, IID_PPV_ARGS(&RTVHeap)));
-    const auto RTV = RTVHeap->GetCPUDescriptorHandleForHeapStart();
+    const D3D12_CPU_DESCRIPTOR_HANDLE RTV = RTVHeap->GetCPUDescriptorHandleForHeapStart();
     Device->CreateRenderTargetView(Target.Get(), nullptr, RTV);
 
     const UINT Bytes = static_cast<UINT>(Cells.size() * sizeof(Instance));
@@ -146,7 +146,7 @@ long Render(ID3D12Device* Device, unsigned Side, const std::vector<Instance>& Ce
     MAP_DX_CHECK(Device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&Allocator)));
     MAP_DX_CHECK(Device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, Allocator.Get(),
         PSO.Get(), IID_PPV_ARGS(&List)));
-    const D3D12_VIEWPORT Viewport{0, 0, Resolution, Resolution, 0, 1};
+    const D3D12_VIEWPORT Viewport{0.f, 0.f, Resolution, Resolution, 0.f, 1.f};
     const D3D12_RECT Scissor{0, 0, Resolution, Resolution};
     const float Background[] = {Colors.Background.R, Colors.Background.G, Colors.Background.B, Colors.Background.A};
     const D3D12_VERTEX_BUFFER_VIEW Instances{Upload->GetGPUVirtualAddress(), Bytes, sizeof(Instance)};
@@ -178,7 +178,7 @@ long Render(ID3D12Device* Device, unsigned Side, const std::vector<Instance>& Ce
     MAP_DX_CHECK(Fence->SetEventOnCompletion(1, nullptr));
     MAP_DX_CHECK(Device->GetDeviceRemovedReason());
     MAP_DX_CHECK(Readback->Map(0, nullptr, &Data));
-    auto* Pixels = static_cast<uint8_t*>(Data);
+    uint8_t* Pixels = static_cast<uint8_t*>(Data);
     RGBA.assign(Pixels, Pixels + Pitch * Resolution);
     Readback->Unmap(0, &Empty);
     return S_OK;

@@ -16,7 +16,7 @@
 static void AddMazeControls(FToolMenuSection& Section)
 {
     FMazeLaunchOptions& Options = FMazeLaunchOptions::EditorOptions();
-    const auto SetSize = [&Options](int32 Size)
+    const TFunction<void(int32)> SetSize = [&Options](int32 Size)
     {
         Options.Size = FMath::Clamp(Size, FMazeLaunchOptions::MinSize, FMazeLaunchOptions::MaxSize);
         Options.bOverrideSize = true;
@@ -24,27 +24,27 @@ static void AddMazeControls(FToolMenuSection& Section)
     };
     const TSharedRef<SWidget> Controls =
         SNew(SHorizontalBox)
-        + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(8, 0, 5, 0)
+        + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(8.f, 0.f, 5.f, 0.f)
         [
             SNew(STextBlock).Text(LOCTEXT("Size", "Maze Size"))
         ]
         + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
         [
-            SNew(SBox).WidthOverride(120)
+            SNew(SBox).WidthOverride(120.f)
             [
                 SNew(SSlider)
                 .ToolTipText(LOCTEXT("SizeTip", "Side length in cells for the next Play In Editor session."))
                 .MinValue(FMazeLaunchOptions::MinSize)
                 .MaxValue(FMazeLaunchOptions::MaxSize)
-                .StepSize(1)
+                .StepSize(1.f)
                 .Value_Lambda([&Options] { return static_cast<float>(Options.Size); })
                 .OnValueChanged_Lambda([SetSize](float Value) { SetSize(FMath::RoundToInt(Value)); })
             ]
         ]
-        + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(4, 0)
+        + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(4.f, 0.f)
         [
             SNew(SNumericEntryBox<int32>)
-            .MinDesiredValueWidth(54)
+            .MinDesiredValueWidth(54.f)
             .UndeterminedString(LOCTEXT("ClassSize", "Default"))
             .MinValue(FMazeLaunchOptions::MinSize)
             .MaxValue(FMazeLaunchOptions::MaxSize)
@@ -53,19 +53,19 @@ static void AddMazeControls(FToolMenuSection& Section)
             })
             .OnValueCommitted_Lambda([SetSize](int32 Size, ETextCommit::Type) { SetSize(Size); })
         ]
-        + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(10, 0, 5, 0)
+        + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(10.f, 0.f, 5.f, 0.f)
         [
             SNew(STextBlock).Text(LOCTEXT("Seed", "Seed"))
         ]
         + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
         [
-            SNew(SBox).WidthOverride(100)
+            SNew(SBox).WidthOverride(100.f)
             [
                 SNew(SSlider)
                 .ToolTipText(LOCTEXT("SeedSliderTip", "Drag to pick a seed or type an exact value."))
                 .MinValue(static_cast<float>(FMazeLaunchOptions::MinSeed))
                 .MaxValue(static_cast<float>(FMazeLaunchOptions::MaxSeed))
-                .StepSize((static_cast<float>(FMazeLaunchOptions::MaxSeed) - FMazeLaunchOptions::MinSeed) / 100)
+                .StepSize((static_cast<float>(FMazeLaunchOptions::MaxSeed) - FMazeLaunchOptions::MinSeed) / 100.f)
                 .Value_Lambda([&Options] { return static_cast<float>(Options.Seed.Get(0)); })
                 .OnMouseCaptureBegin_Lambda([&Options]
                 {
@@ -87,9 +87,9 @@ static void AddMazeControls(FToolMenuSection& Section)
                 })
             ]
         ]
-        + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(4, 0)
+        + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(4.f, 0.f)
         [
-            SNew(SBox).WidthOverride(106)
+            SNew(SBox).WidthOverride(106.f)
             [
                 SNew(SEditableTextBox)
                 .ToolTipText(LOCTEXT("SeedTip", "Replay a layout with the same size and seed. Clear for a new seed on each Play In Editor session."))
@@ -119,7 +119,7 @@ static void AddMazeControls(FToolMenuSection& Section)
                 })
             ]
         ]
-        + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(4, 0)
+        + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(4.f, 0.f)
         [
             SNew(SButton)
             .Text(LOCTEXT("ResetMaze", "Use class defaults"))

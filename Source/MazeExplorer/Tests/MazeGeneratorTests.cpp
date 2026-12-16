@@ -48,7 +48,7 @@ bool FMazeGridIndexTest::RunTest(const FString& Parameters)
     // These corners would alias (-1, 1) and (5, 1) if only the flat index were checked.
     TestTrue(TEXT("Open top right"), Grid.TrySetCell(4, 0, EMazeCell::Open));
     TestTrue(TEXT("Open bottom left"), Grid.TrySetCell(0, 2, EMazeCell::Open));
-    auto CheckOutside = [this, &Grid](int32 X, int32 Y)
+    const TFunction<void(int32, int32)> CheckOutside = [this, &Grid](int32 X, int32 Y)
     {
         const FString Point = FString::Printf(TEXT("(%d, %d)"), X, Y);
         TestEqual(Point + TEXT(" has no index"), Grid.GetIndex(X, Y), INDEX_NONE);

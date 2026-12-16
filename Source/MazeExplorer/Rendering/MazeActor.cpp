@@ -106,8 +106,8 @@ bool AMazeActor::BuildMaze(const FMazeGrid& Grid, TOptional<FIntPoint> Exit)
 
     // The Walls component supplies a centred box mesh shared by all batches.
     const FVector MeshSize = Walls->GetStaticMesh()->GetBoundingBox().GetSize();
-    if (MeshSize.GetMin() <= 0 || Geometry.CellSizeCm <= 0 || Geometry.WallHeightCm <= 0 ||
-        Geometry.SlabThicknessCm <= 0 || Lighting.FixtureWidthCm <= 0 || Lighting.FixtureDepthCm <= 0)
+    if (MeshSize.GetMin() <= 0.0 || Geometry.CellSizeCm <= 0.0 || Geometry.WallHeightCm <= 0.0 ||
+        Geometry.SlabThicknessCm <= 0.0 || Lighting.FixtureWidthCm <= 0.f || Lighting.FixtureDepthCm <= 0.f)
     {
         return false;
     }
@@ -135,7 +135,7 @@ bool AMazeActor::BuildMaze(const FMazeGrid& Grid, TOptional<FIntPoint> Exit)
     Surface->SetVectorParameterValue(TEXT("MazeOrigin"), FLinearColor(Origin.X, Origin.Y, Origin.Z));
     Surface->SetVectorParameterValue(TEXT("MazeDimensions"),
         FLinearColor(Geometry.CellSizeCm, Geometry.WallHeightCm, Lighting.FixtureWidthCm));
-    Surface->SetVectorParameterValue(TEXT("MazeFixture"), FLinearColor(Lighting.FixtureDepthCm, 0, 0));
+    Surface->SetVectorParameterValue(TEXT("MazeFixture"), FLinearColor(Lighting.FixtureDepthCm, 0.f, 0.f));
     Surface->SetVectorParameterValue(TEXT("MazeLampColor"), Lighting.Color);
     Walls->AddInstances(Instances, /*bShouldReturnIndices=*/false);
 
@@ -161,13 +161,19 @@ bool AMazeActor::BuildMaze(const FMazeGrid& Grid, TOptional<FIntPoint> Exit)
     return true;
 }
 
+static void AddMarkerBeam(UInstancedStaticMeshComponent& Marker, const FVector& MeshSize,
+    const FVector& Position, const FVector& Size, double Roll = 0.0)
+{
+    Marker.AddInstance(FTransform(FRotator(0.0, 0.0, Roll), Position, Size / MeshSize));
+}
+
 UPointLightComponent* AMazeActor::PlaceMarker(EMarker Kind, FIntPoint Cell, FIntPoint Direction)
 {
-    const FVector Center = CellCenterLocal(Cell) + FVector(0, 0, Geometry.WallHeightCm * 0.5);
-    const FVector Forward(Direction.X, Direction.Y, 0);
+    const FVector Center = CellCenterLocal(Cell) + FVector(0.0, 0.0, Geometry.WallHeightCm * 0.5);
+    const FVector Forward(Direction.X, Direction.Y, 0.0);
     const bool bStart = Kind == EMarker::Start;
 
-    auto* Marker = NewObject<UInstancedStaticMeshComponent>(this, bStart ? TEXT("StartMarker") : TEXT("ExitMarker"));
+    UInstancedStaticMeshComponent* Marker = NewObject<UInstancedStaticMeshComponent>(this, bStart ? TEXT("StartMarker") : TEXT("ExitMarker"));
     Marker->SetupAttachment(Walls);
     Marker->SetCollisionEnabled(ECollisionEnabled::NoCollision);
     Marker->SetCanEverAffectNavigation(false);
@@ -175,55 +181,51 @@ UPointLightComponent* AMazeActor::PlaceMarker(EMarker Kind, FIntPoint Cell, FInt
     Marker->SetStaticMesh(Walls->GetStaticMesh());
     Marker->SetMaterial(0, MarkerMaterial);
     Marker->SetVectorParameterValueOnMaterials(TEXT("Color"), FVector(Markers.Brightness));
-    constexpr double DiamondAngle = 45;
+    constexpr double DiamondAngle = 45.0;
     Marker->SetRelativeLocationAndRotation(Center + Forward * (Geometry.CellSizeCm * 0.5 - Markers.WallOffsetCm),
-        FRotator(0, Forward.Rotation().Yaw, bStart ? 0 : DiamondAngle));
+        FRotator(0.0, Forward.Rotation().Yaw, bStart ? 0.0 : DiamondAngle));
     // Model both icons in centimetres so replacing the box mesh preserves their size.
     const FVector MeshSize = Walls->GetStaticMesh()->GetBoundingBox().GetSize();
-    auto Beam = [&](FVector Position, FVector Size, double Roll = 0)
-    {
-        Marker->AddInstance(FTransform(FRotator(0, 0, Roll), Position, Size / MeshSize));
-    };
-    constexpr double Stroke = 8;
+    constexpr double Stroke = 8.0;
     if (bStart)
     {
-        constexpr double RoofAngle = 40;
-        constexpr double RoofOffset = 22;
-        constexpr double RoofHeight = 21;
-        constexpr double PostOffset = 33;
-        constexpr double PostHeight = -13;
-        const FVector PostSize(6, Stroke, 49);
-        const FVector BaseSize(7, 74, Stroke);
-        const FVector DoorSize(6, 18, 26);
-        const FVector BasePosition(0, 0, -37);
-        const FVector DoorPosition(0, 0, -20);
+        constexpr double RoofAngle = 40.0;
+        constexpr double RoofOffset = 22.0;
+        constexpr double RoofHeight = 21.0;
+        constexpr double PostOffset = 33.0;
+        constexpr double PostHeight = -13.0;
+        const FVector PostSize(6.0, Stroke, 49.0);
+        const FVector BaseSize(7.0, 74.0, Stroke);
+        const FVector DoorSize(6.0, 18.0, 26.0);
+        const FVector BasePosition(0.0, 0.0, -37.0);
+        const FVector DoorPosition(0.0, 0.0, -20.0);
         const double Pitch = FMath::DegreesToRadians(RoofAngle);
-        const double Length = (2 * RoofOffset + Stroke * FMath::Sin(Pitch)) / FMath::Cos(Pitch);
-        const FVector RoofSize(7, Length, Stroke);
+        const double Length = (2.0 * RoofOffset + Stroke * FMath::Sin(Pitch)) / FMath::Cos(Pitch);
+        const FVector RoofSize(7.0, Length, Stroke);
         for (double Side : {-1.0, 1.0})
         {
-            Beam({0, Side * RoofOffset, RoofHeight}, RoofSize, Side * RoofAngle);
-            Beam({0, Side * PostOffset, PostHeight}, PostSize);
+            AddMarkerBeam(*Marker, MeshSize, {0.0, Side * RoofOffset, RoofHeight}, RoofSize, Side * RoofAngle);
+            AddMarkerBeam(*Marker, MeshSize, {0.0, Side * PostOffset, PostHeight}, PostSize);
         }
-        Beam(BasePosition, BaseSize);
-        Beam(DoorPosition, DoorSize);
+        AddMarkerBeam(*Marker, MeshSize, BasePosition, BaseSize);
+        AddMarkerBeam(*Marker, MeshSize, DoorPosition, DoorSize);
     }
     else
     {
-        constexpr double FrameOffset = 36;
-        const FVector CoreSize(7, 27, 27);
-        const FVector UprightSize(6, Stroke, 2 * FrameOffset + Stroke);
-        const FVector CrossSize(6, 2 * FrameOffset - Stroke, Stroke);
-        Beam(FVector::ZeroVector, CoreSize);
+        constexpr double FrameOffset = 36.0;
+        const FVector CoreSize(7.0, 27.0, 27.0);
+        const FVector UprightSize(6.0, Stroke, 2.0 * FrameOffset + Stroke);
+        const FVector CrossSize(6.0, 2.0 * FrameOffset - Stroke, Stroke);
+        AddMarkerBeam(*Marker, MeshSize, FVector::ZeroVector, CoreSize);
         for (double Side : {-FrameOffset, FrameOffset})
         {
-            Beam({0, Side, 0}, UprightSize);
-            Beam({0, 0, Side}, CrossSize);
+            AddMarkerBeam(*Marker, MeshSize, {0.0, Side, 0.0}, UprightSize);
+            AddMarkerBeam(*Marker, MeshSize, {0.0, 0.0, Side}, CrossSize);
         }
     }
     Marker->RegisterComponent();
 
-    auto* Light = NewObject<UPointLightComponent>(this, bStart ? TEXT("StartLight") : TEXT("ExitLight"));
+    UPointLightComponent* Light = NewObject<UPointLightComponent>(this, bStart ? TEXT("StartLight") : TEXT("ExitLight"));
     Light->SetupAttachment(Walls);
     Light->SetMobility(EComponentMobility::Movable);
     Light->SetRelativeLocation(Center);
@@ -239,14 +241,14 @@ UPointLightComponent* AMazeActor::PlaceMarker(EMarker Kind, FIntPoint Cell, FInt
 void AMazeActor::PlaceExit(FIntPoint Cell, FIntPoint Direction)
 {
     ExitLight = PlaceMarker(EMarker::Exit, Cell, Direction);
-    auto* Trigger = NewObject<UBoxComponent>(this, TEXT("ExitTrigger"));
+    UBoxComponent* Trigger = NewObject<UBoxComponent>(this, TEXT("ExitTrigger"));
     Trigger->SetupAttachment(Walls);
     // Keep the trigger within reach of a grounded player even under a high ceiling.
     const double HalfWidth = FMath::Max(1.0, Geometry.CellSizeCm * 0.5 - Markers.TriggerInsetCm);
-    constexpr double MaxTriggerClearanceCm = 50;
+    constexpr double MaxTriggerClearanceCm = 50.0;
     const double CenterHeight = FMath::Min(Geometry.WallHeightCm * 0.5,
         Markers.TriggerHalfHeightCm + MaxTriggerClearanceCm);
-    Trigger->SetRelativeLocation(CellCenterLocal(Cell) + FVector(0, 0, CenterHeight));
+    Trigger->SetRelativeLocation(CellCenterLocal(Cell) + FVector(0.0, 0.0, CenterHeight));
     Trigger->InitBoxExtent(FVector(HalfWidth, HalfWidth, Markers.TriggerHalfHeightCm));
     Trigger->SetCanEverAffectNavigation(false);
     Trigger->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
@@ -317,12 +319,12 @@ void AMazeActor::PlaceLights(const FMazeGrid& Grid)
             }
         }
 
-        const FVector Top = CellCenterLocal(Cell) + FVector(0, 0, Geometry.WallHeightCm);
-        Lamps.Emplace(FQuat::Identity, Top - FVector(0, 0, FixtureSize.Z * 0.5), FixtureScale);
-        auto* Light = NewObject<USpotLightComponent>(this);
+        const FVector Top = CellCenterLocal(Cell) + FVector(0.0, 0.0, Geometry.WallHeightCm);
+        Lamps.Emplace(FQuat::Identity, Top - FVector(0.0, 0.0, FixtureSize.Z * 0.5), FixtureScale);
+        USpotLightComponent* Light = NewObject<USpotLightComponent>(this);
         Light->SetupAttachment(Walls);
         Light->SetMobility(EComponentMobility::Movable);
-        Light->SetRelativeLocationAndRotation(Top - FVector(0, 0, Lighting.LightOffsetCm), Down);
+        Light->SetRelativeLocationAndRotation(Top - FVector(0.0, 0.0, Lighting.LightOffsetCm), Down);
         Light->SetCastShadows(false);
         Light->SetIntensityUnits(ELightUnits::Candelas);
         Light->SetIntensity(Lighting.IntensityCd);

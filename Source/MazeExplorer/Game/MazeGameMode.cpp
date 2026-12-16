@@ -135,21 +135,20 @@ void AMazeGameMode::InitGame(const FString& MapName, const FString& Options, FSt
         UE_LOG(LogMazeGame, Warning, TEXT("Invalid -MazeSeed (expected signed int32), using a random seed"));
     }
     ActiveSeed = Launch.Seed ? *Launch.Seed : MazeGenerator::MakeRandomSeed();
-    const int32 Seed = ActiveSeed;
-    UE_LOG(LogMazeGame, Display, TEXT("Generating maze in %s, seed=%d size=%d"), *MapName, Seed, Launch.Size);
-    auto Fail = [&](const TCHAR* Reason)
+    UE_LOG(LogMazeGame, Display, TEXT("Generating maze in %s, seed=%d size=%d"), *MapName, ActiveSeed, Launch.Size);
+    const TFunction<void(const TCHAR*)> Fail = [&](const TCHAR* Reason)
     {
         if (Maze)
         {
             Maze->Destroy();
             Maze = nullptr;
         }
-        ErrorMessage = FString::Printf(TEXT("Maze initialization failed (seed=%d): %s"), Seed, Reason);
+        ErrorMessage = FString::Printf(TEXT("Maze initialization failed (seed=%d): %s"), ActiveSeed, Reason);
         UE_LOG(LogMazeGame, Error, TEXT("%s"), *ErrorMessage);
     };
 
     const double GenerationStart = FPlatformTime::Seconds();
-    if (!MazeGenerator::TryGenerate(Launch.Size, Launch.Size, Seed, Layout))
+    if (!MazeGenerator::TryGenerate(Launch.Size, Launch.Size, ActiveSeed, Layout))
     {
         Fail(TEXT("Could not generate the grid"));
         return;
@@ -165,7 +164,7 @@ void AMazeGameMode::InitGame(const FString& MapName, const FString& Options, FSt
 
     const double BuildEnd = FPlatformTime::Seconds();
     UE_LOG(LogMazeGame, Display, TEXT("Maze CPU time: generation=%.4f ms spawnAndBuild=%.4f ms"),
-        (BuildStart - GenerationStart) * 1000, (BuildEnd - BuildStart) * 1000);
+        (BuildStart - GenerationStart) * 1000.0, (BuildEnd - BuildStart) * 1000.0);
 
     const FIntPoint Next = Layout.Start + Layout.FirstDirection;
     if (Layout.Grid.GetCell(Layout.Start.X, Layout.Start.Y) != EMazeCell::Open ||
@@ -189,7 +188,7 @@ void AMazeGameMode::InitGame(const FString& MapName, const FString& Options, FSt
     const FVector Floor = Maze->CellToWorld(Layout.Start);
     const FRotator Facing = (Maze->CellToWorld(Next) - Floor).Rotation();
     // Clear both the start marker and the character capsule, then settle by gravity.
-    MazeStart = World->SpawnActor<APlayerStart>(Floor + FVector(0, 0, Generation.SpawnHeightCm), Facing);
+    MazeStart = World->SpawnActor<APlayerStart>(Floor + FVector(0.0, 0.0, Generation.SpawnHeightCm), Facing);
     if (!MazeStart)
     {
         Fail(TEXT("Could not spawn the player start"));

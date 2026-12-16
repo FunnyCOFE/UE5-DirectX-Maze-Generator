@@ -35,7 +35,7 @@ AMazeCharacter::AMazeCharacter()
 
     Camera = CreateDefaultSubobject<UCameraComponent>(TEXT("FirstPersonCamera"));
     Camera->SetupAttachment(GetCapsuleComponent());
-    Camera->SetRelativeLocation(FVector(0, 0, BaseEyeHeight));
+    Camera->SetRelativeLocation(FVector(0.0, 0.0, BaseEyeHeight));
     Camera->bUsePawnControlRotation = true;
 
     // Keep exposure stable when turning from a lit intersection into a dim passage.
@@ -53,8 +53,8 @@ void AMazeCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCompo
     Super::SetupPlayerInputComponent(PlayerInputComponent);
 
     APlayerController* Player = CastChecked<APlayerController>(GetController());
-    auto* Input = CastChecked<UEnhancedInputComponent>(PlayerInputComponent);
-    auto* Subsystem = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(Player->GetLocalPlayer());
+    UEnhancedInputComponent* Input = CastChecked<UEnhancedInputComponent>(PlayerInputComponent);
+    UEnhancedInputLocalPlayerSubsystem* Subsystem = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(Player->GetLocalPlayer());
     if (!ensure(Subsystem))
     {
         return;
@@ -82,7 +82,7 @@ void AMazeCharacter::UnPossessed()
 {
     if (APlayerController* Player = Cast<APlayerController>(GetController()))
     {
-        auto* Subsystem = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(Player->GetLocalPlayer());
+        UEnhancedInputLocalPlayerSubsystem* Subsystem = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(Player->GetLocalPlayer());
         if (Subsystem && InputContext)
         {
             Subsystem->RemoveMappingContext(InputContext);
@@ -93,9 +93,9 @@ void AMazeCharacter::UnPossessed()
 
 void AMazeCharacter::ToggleMap()
 {
-    if (const auto* Player = Cast<APlayerController>(GetController()))
+    if (const APlayerController* Player = Cast<APlayerController>(GetController()))
     {
-        if (auto* HUD = Cast<AMazeMapHUD>(Player->GetHUD()))
+        if (AMazeMapHUD* HUD = Cast<AMazeMapHUD>(Player->GetHUD()))
         {
             HUD->ToggleMap();
         }
@@ -105,8 +105,8 @@ void AMazeCharacter::ToggleMap()
 void AMazeCharacter::Move(const FInputActionValue& Value)
 {
     const FVector2D Axes = Value.Get<FVector2D>().GetClampedToMaxSize(1.0);
-    const FRotator Heading(0, GetControlRotation().Yaw, 0);
-    AddMovementInput(Heading.RotateVector(FVector(Axes.X, Axes.Y, 0)));
+    const FRotator Heading(0.0, GetControlRotation().Yaw, 0.0);
+    AddMovementInput(Heading.RotateVector(FVector(Axes.X, Axes.Y, 0.0)));
 }
 
 void AMazeCharacter::Look(const FInputActionValue& Value)

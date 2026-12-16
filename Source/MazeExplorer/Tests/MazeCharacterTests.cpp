@@ -49,7 +49,8 @@ bool FMazeMouseLookTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("Game captures mouse"), Client->IsInPermanentCapture() && !Player->ShouldShowMouseCursor());
 
     const FRotator Start = Player->GetControlRotation();
-    auto CheckView = [this, Player, Camera, Capsule, Start](const TCHAR* Step, double Yaw, double Pitch)
+    const TFunction<void(const TCHAR*, double, double)> CheckView =
+        [this, Player, Camera, Capsule, Start](const TCHAR* Step, double Yaw, double Pitch)
     {
         FVector Eye;
         FRotator View;
@@ -58,15 +59,16 @@ bool FMazeMouseLookTest::RunTest(const FString& Parameters)
         AddInfo(FString::Printf(TEXT("%s: yaw delta=%.2f pitch=%.2f roll=%.2f eye offset=%s"), Step,
             FRotator::NormalizeAxis(View.Yaw - Start.Yaw), FRotator::NormalizeAxis(View.Pitch),
             FRotator::NormalizeAxis(View.Roll), *Offset.ToString()));
-        TestTrue(Step, View.Equals(FRotator(Pitch, Start.Yaw + Yaw, 0), 0.01));
+        TestTrue(Step, View.Equals(FRotator(Pitch, Start.Yaw + Yaw, 0.0), 0.01));
         TestTrue(TEXT("Capsule upright"), Capsule->GetUpVector().Equals(FVector::UpVector));
         TestTrue(TEXT("View stays on camera inside capsule"), Eye.Equals(Camera->GetComponentLocation(), 0.01)
-            && Offset.Equals(FVector(0, 0, 64), 0.01) && Offset.Z < Capsule->GetScaledCapsuleHalfHeight());
+            && Offset.Equals(FVector(0.0, 0.0, 64.0), 0.01) && Offset.Z < Capsule->GetScaledCapsuleHalfHeight());
     };
-    CheckView(TEXT("Spawn"), 0, 0);
+    CheckView(TEXT("Spawn"), 0.0, 0.0);
 
     // Send raw viewport samples through the mouse pairing, mapping and normal controller tick.
-    auto MoveMouse = [Client, CheckView](const TCHAR* Step, float X, float Y, double Yaw, double Pitch)
+    const TFunction<void(const TCHAR*, float, float, double, double)> MoveMouse =
+        [Client, CheckView](const TCHAR* Step, float X, float Y, double Yaw, double Pitch)
     {
         ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Client, X, Y] {
             const FInputDeviceId Device = UInputDeviceLibrary::GetDefaultInputDevice();
@@ -83,10 +85,10 @@ bool FMazeMouseLookTest::RunTest(const FString& Parameters)
         }));
     };
     // UE 5.9 BaseInput.ini scales Mouse2D by 0.07 degrees per count.
-    MoveMouse(TEXT("Right"), 1000, 0, 70, 0);
-    MoveMouse(TEXT("Left and up"), -1500, 500, -35, 35);
-    MoveMouse(TEXT("Upper limit"), 0, 4000, -35, 85);
-    MoveMouse(TEXT("Lower limit"), 0, -4000, -35, -85);
+    MoveMouse(TEXT("Right"), 1000.f, 0.f, 70.0, 0.0);
+    MoveMouse(TEXT("Left and up"), -1500.f, 500.f, -35.0, 35.0);
+    MoveMouse(TEXT("Upper limit"), 0.f, 4000.f, -35.0, 85.0);
+    MoveMouse(TEXT("Lower limit"), 0.f, -4000.f, -35.0, -85.0);
 
     if (FParse::Param(FCommandLine::Get(), TEXT("MazeWindowFocus")))
     {
@@ -116,11 +118,11 @@ bool FMazeMouseLookTest::RunTest(const FString& Parameters)
     }
     ADD_LATENT_AUTOMATION_COMMAND(FWaitForEngineFramesCommand(2));
     ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([CheckView] {
-        CheckView(TEXT("Refocus without drift"), -35, -85);
+        CheckView(TEXT("Refocus without drift"), -35.0, -85.0);
         return true;
     }));
-    MoveMouse(TEXT("After refocus"), 500, 1000, 0, -15);
-    MoveMouse(TEXT("Return to level"), 0, 15.f / 0.07f, 0, 0);
+    MoveMouse(TEXT("After refocus"), 500.f, 1000.f, 0.0, -15.0);
+    MoveMouse(TEXT("Return to level"), 0.f, 15.f / 0.07f, 0.0, 0.0);
     return true;
 }
 
@@ -148,8 +150,8 @@ bool FMazeMovementTest::RunTest(const FString& Parameters)
         return false;
     }
 
-    auto* Input = CastChecked<UEnhancedPlayerInput>(Player->PlayerInput);
-    auto CheckMappings = [this, Input](int32 Expected)
+    UEnhancedPlayerInput* Input = CastChecked<UEnhancedPlayerInput>(Player->PlayerInput);
+    const TFunction<void(int32)> CheckMappings = [this, Input](int32 Expected)
     {
         for (const FKey& Key : {EKeys::W, EKeys::S, EKeys::A, EKeys::D, EKeys::M, EKeys::Mouse2D})
         {
@@ -179,7 +181,8 @@ bool FMazeMovementTest::RunTest(const FString& Parameters)
     }));
 
     UCharacterMovementComponent* Movement = Character->GetCharacterMovement();
-    auto CheckMove = [=, this](TArray<FKey> Keys, FRotator View, FVector Expected, bool bFullSpeed = false)
+    const TFunction<void(TArray<FKey>, FRotator, FVector, bool)> CheckMove =
+        [=, this](TArray<FKey> Keys, FRotator View, FVector Expected, bool bFullSpeed)
     {
         FString Label;
         for (const FKey& Key : Keys)
@@ -236,22 +239,22 @@ bool FMazeMovementTest::RunTest(const FString& Parameters)
     const FVector X = FVector::ForwardVector;
     const FVector Y = FVector::RightVector;
     const FRotator Ahead = FRotator::ZeroRotator;
-    const FRotator Turned(0, 90, 0);
-    CheckMove({EKeys::W}, Ahead, X);
-    CheckMove({EKeys::S}, Ahead, -X);
-    CheckMove({EKeys::A}, Ahead, -Y);
-    CheckMove({EKeys::D}, Ahead, Y);
-    CheckMove({EKeys::W}, Turned, Y);
-    CheckMove({EKeys::S}, Turned, -Y);
-    CheckMove({EKeys::A}, Turned, X);
-    CheckMove({EKeys::D}, Turned, -X);
-    CheckMove({EKeys::W, EKeys::S}, Ahead, FVector::ZeroVector);
-    CheckMove({EKeys::A, EKeys::D}, Ahead, FVector::ZeroVector);
-    CheckMove({EKeys::W, EKeys::S, EKeys::D}, Ahead, Y);
+    const FRotator Turned(0.0, 90.0, 0.0);
+    CheckMove({EKeys::W}, Ahead, X, false);
+    CheckMove({EKeys::S}, Ahead, -X, false);
+    CheckMove({EKeys::A}, Ahead, -Y, false);
+    CheckMove({EKeys::D}, Ahead, Y, false);
+    CheckMove({EKeys::W}, Turned, Y, false);
+    CheckMove({EKeys::S}, Turned, -Y, false);
+    CheckMove({EKeys::A}, Turned, X, false);
+    CheckMove({EKeys::D}, Turned, -X, false);
+    CheckMove({EKeys::W, EKeys::S}, Ahead, FVector::ZeroVector, false);
+    CheckMove({EKeys::A, EKeys::D}, Ahead, FVector::ZeroVector, false);
+    CheckMove({EKeys::W, EKeys::S, EKeys::D}, Ahead, Y, false);
     // Keep the longer runs in the open starting passage, even once walls block movement.
     CheckMove({EKeys::W}, Start, Start.Vector(), true);
-    CheckMove({EKeys::W}, FRotator(85, Start.Yaw, 0), Start.Vector(), true);
-    CheckMove({EKeys::W, EKeys::D}, FRotator(0, Start.Yaw - 45, 0), Start.Vector(), true);
+    CheckMove({EKeys::W}, FRotator(85.0, Start.Yaw, 0.0), Start.Vector(), true);
+    CheckMove({EKeys::W, EKeys::D}, FRotator(0.0, Start.Yaw - 45.0, 0.0), Start.Vector(), true);
     ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([=] {
         Character->SetActorLocation(Origin, false, nullptr, ETeleportType::TeleportPhysics);
         Player->SetControlRotation(Start);
@@ -313,7 +316,7 @@ bool FMazeCollisionTest::RunTest(const FString& Parameters)
             return false;
         }
     }
-    const FVector Origin(-3000, -3000, 0);
+    const FVector Origin(-3000.0, -3000.0, 0.0);
     AMazeActor* Maze = World->SpawnActor<AMazeActor>(Origin, FRotator::ZeroRotator);
     if (!TestNotNull(TEXT("Fixture maze"), Maze))
     {
@@ -324,8 +327,8 @@ bool FMazeCollisionTest::RunTest(const FString& Parameters)
         Maze->Destroy();
         return false;
     }
-    auto* Trigger = Maze->FindComponentByClass<UBoxComponent>();
-    auto* Light = FindObjectFast<UPointLightComponent>(Maze, TEXT("ExitLight"));
+    UBoxComponent* Trigger = Maze->FindComponentByClass<UBoxComponent>();
+    UPointLightComponent* Light = FindObjectFast<UPointLightComponent>(Maze, TEXT("ExitLight"));
     if (!TestNotNull(TEXT("Exit trigger"), Trigger) || !TestNotNull(TEXT("Exit light"), Light))
     {
         Maze->Destroy();
@@ -339,18 +342,19 @@ bool FMazeCollisionTest::RunTest(const FString& Parameters)
     UCharacterMovementComponent* Movement = Character->GetCharacterMovement();
     TestFalse(TEXT("Grounded character cannot jump"), Character->CanJump());
 
-    auto Place = [=](FIntPoint Cell, double Yaw, FVector RunUp = FVector::ZeroVector)
+    const TFunction<void(FIntPoint, double, FVector)> Place = [=](FIntPoint Cell, double Yaw, FVector RunUp)
     {
         ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([=] {
             Movement->StopMovementImmediately();
-            Character->SetActorLocation(Maze->CellToWorld(Cell) + RunUp + FVector(0, 0, Start.Z),
+            Character->SetActorLocation(Maze->CellToWorld(Cell) + RunUp + FVector(0.0, 0.0, Start.Z),
                 false, nullptr, ETeleportType::TeleportPhysics);
-            Player->SetControlRotation(FRotator(0, Yaw, 0));
+            Player->SetControlRotation(FRotator(0.0, Yaw, 0.0));
             Character->Jump();
             return true;
         }));
     };
-    auto Hold = [=, this](FString Label, TArray<FKey> Keys, FVector2D Expected)
+    const TFunction<void(FString, TArray<FKey>, FVector2D)> Hold =
+        [=, this](FString Label, TArray<FKey> Keys, FVector2D Expected)
     {
         ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([=] {
             SendMazeKeys(Client, Keys, IE_Pressed);
@@ -362,7 +366,7 @@ bool FMazeCollisionTest::RunTest(const FString& Parameters)
                 ++Samples;
                 Peak = FMath::Max(Peak, Movement->Velocity.Size2D());
                 const FVector Local = Character->GetActorLocation() - Origin;
-                if (!Movement->IsMovingOnGround() || Local.Z < HalfHeight || Local.Z > HalfHeight + 3 ||
+                if (!Movement->IsMovingOnGround() || Local.Z < HalfHeight || Local.Z > HalfHeight + 3.0 ||
                     !IsClearOfMazeWalls(Grid, Local, Radius))
                 {
                     AddError(Label + TEXT(" capsule outside passage or off floor at ") + Local.ToString());
@@ -384,27 +388,27 @@ bool FMazeCollisionTest::RunTest(const FString& Parameters)
 
     // Expected contact points are in cm on the 200 cm grid.
     // Start diagonals 50 cm off center to reach full speed before contact even at 15 FPS.
-    Place({1,1}, 180, {50, 50, 0});
-    Hold(TEXT("Northwest perimeter"), {EKeys::W, EKeys::D}, {200 + Radius, 200 + Radius});
-    Place({3,3}, 90, {50, -50, 0});
-    Hold(TEXT("Interior corner"), {EKeys::W, EKeys::D}, {600 + Radius, 800 - Radius});
-    Place({3,1}, 90, {50, -50, 0});
+    Place({1,1}, 180.0, {50.0, 50.0, 0.0});
+    Hold(TEXT("Northwest perimeter"), {EKeys::W, EKeys::D}, {200.0 + Radius, 200.0 + Radius});
+    Place({3,3}, 90.0, {50.0, -50.0, 0.0});
+    Hold(TEXT("Interior corner"), {EKeys::W, EKeys::D}, {600.0 + Radius, 800.0 - Radius});
+    Place({3,1}, 90.0, {50.0, -50.0, 0.0});
     const double Offset = Radius / FMath::Sqrt(2.0);
-    Hold(TEXT("Exposed corner SW"), {EKeys::W, EKeys::D}, {600 + Offset, 400 - Offset});
-    Place({3,3}, -90, {-50, 50, 0});
-    Hold(TEXT("Exposed corner NE"), {EKeys::W, EKeys::D}, {800 - Offset, 600 + Offset});
+    Hold(TEXT("Exposed corner SW"), {EKeys::W, EKeys::D}, {600.0 + Offset, 400.0 - Offset});
+    Place({3,3}, -90.0, {-50.0, 50.0, 0.0});
+    Hold(TEXT("Exposed corner NE"), {EKeys::W, EKeys::D}, {800.0 - Offset, 600.0 + Offset});
 
     // Walk continuously from one dead end to the other, turning against each blocking face.
-    Place({1,1}, 0);
-    Hold(TEXT("W to first bend"), {EKeys::W}, {800 - Radius, 300});
-    Hold(TEXT("D to interior face"), {EKeys::D}, {800 - Radius, 800 - Radius});
-    Hold(TEXT("W to east perimeter"), {EKeys::W}, {1200 - Radius, 800 - Radius});
+    Place({1,1}, 0.0, FVector::ZeroVector);
+    Hold(TEXT("W to first bend"), {EKeys::W}, {800.0 - Radius, 300.0});
+    Hold(TEXT("D to interior face"), {EKeys::D}, {800.0 - Radius, 800.0 - Radius});
+    Hold(TEXT("W to east perimeter"), {EKeys::W}, {1200.0 - Radius, 800.0 - Radius});
 
-    auto CheckExit = [=, this](FString Label, bool bReached)
+    const TFunction<void(FString, bool)> CheckExit = [=, this](FString Label, bool bReached)
     {
         ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([=, this] {
             const FLinearColor Color = Light->GetLightColor();
-            TestTrue(Label + TEXT(" visible"), Light->IsVisible() && Light->Intensity > 0);
+            TestTrue(Label + TEXT(" visible"), Light->IsVisible() && Light->Intensity > 0.f);
             TestTrue(Label + TEXT(" light"), bReached ? Color.G > Color.B : Color.B > Color.G);
             TestEqual(Label + TEXT(" completion flag"), Maze->bCompleted, bReached);
             TestEqual(Label + TEXT(" trigger armed"), Trigger->IsCollisionEnabled(), !bReached);
@@ -412,7 +416,7 @@ bool FMazeCollisionTest::RunTest(const FString& Parameters)
             return true;
         }));
     };
-    auto CaptureExit = [=, this](const TCHAR* Name)
+    const TFunction<void(const TCHAR*)> CaptureExit = [=, this](const TCHAR* Name)
     {
         FString Directory;
         if (!FParse::Param(FCommandLine::Get(), TEXT("MazeExitCapture")) ||
@@ -423,7 +427,7 @@ bool FMazeCollisionTest::RunTest(const FString& Parameters)
         const FString Filename = Directory / Name;
         ADD_LATENT_AUTOMATION_COMMAND(FWaitForShadersToFinishCompilingInGame());
         ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Player] {
-            Player->SetControlRotation(FRotator(0, 100, 0));
+            Player->SetControlRotation(FRotator(0.0, 100.0, 0.0));
             return true;
         }));
         ADD_LATENT_AUTOMATION_COMMAND(FDelayedFunctionLatentCommand([Filename] {
@@ -438,12 +442,12 @@ bool FMazeCollisionTest::RunTest(const FString& Parameters)
     };
     CheckExit(TEXT("Approach"), false);
     CaptureExit(TEXT("Approach.png"));
-    Hold(TEXT("D to south dead end"), {EKeys::D}, {1200 - Radius, 1200 - Radius});
+    Hold(TEXT("D to south dead end"), {EKeys::D}, {1200.0 - Radius, 1200.0 - Radius});
     CheckExit(TEXT("First arrival"), true);
-    Hold(TEXT("A back to bend"), {EKeys::A}, {1200 - Radius, 600 + Radius});
+    Hold(TEXT("A back to bend"), {EKeys::A}, {1200.0 - Radius, 600.0 + Radius});
     CheckExit(TEXT("After leaving"), true);
     CaptureExit(TEXT("Completed.png"));
-    Hold(TEXT("D to closed exit again"), {EKeys::D}, {1200 - Radius, 1200 - Radius});
+    Hold(TEXT("D to closed exit again"), {EKeys::D}, {1200.0 - Radius, 1200.0 - Radius});
     CheckExit(TEXT("Second arrival"), true);
     ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([=] {
         Movement->StopMovementImmediately();
