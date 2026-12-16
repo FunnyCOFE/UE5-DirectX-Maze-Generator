@@ -11,9 +11,26 @@ On 64-bit Windows, run **`Builds\Win64\MazeExplorer.exe`**. Keep the entire `Win
 | W / S | Walk forward / backward |
 | A / D | Strafe left / right |
 | Mouse | Turn and look up or down |
+| M | Toggle the optional Direct3D 12 map |
 | Alt+F4 | Close the game |
 
-Movement follows your horizontal heading even when looking up. Diagonals are speed limited. There is no jump, menu or HUD. Relaunch for a new random seed. Layouts can repeat by chance.
+Movement follows your horizontal heading even when looking up. Diagonals are speed limited. There is no jump or menu. Relaunch for a new random seed. Layouts can repeat by chance.
+
+## Direct3D 12 minimap
+
+Press **M** or launch with `-d3d12 -MazeDX12Map` to reveal the layout. The white arrow tracks your position and heading. Amber marks the start and a blue tile with a white diamond marks the exit. The map starts hidden and is available only on Windows with Direct3D 12.
+
+The [native renderer](Source/MazeExplorer/Rendering/MazeMapD3D12.cpp) uses standard C++ and the Windows SDK. It compiles HLSL vertex and pixel shaders, builds a graphics pipeline and draws one quad per open cell in a single `DrawInstanced` call. The [Unreal HUD](Source/MazeExplorer/Rendering/MazeMapHUD.cpp) supplies the device and cells, displays the resulting texture and draws the moving arrow. The static layout costs one GPU readback and texture upload per maze, on first use. The worker waits on its own fence and never writes to the engine's frame buffers.
+
+To check the renderer independently, run the [WARP test](Tools/TestMazeMapD3D12.cpp) from an x64 Visual Studio Developer Command Prompt at the project root. It uses Microsoft's software D3D12 adapter to check every cell centre on three test grids without loading Unreal.
+
+```bat
+if not exist Saved mkdir Saved
+cl /std:c++20 /EHsc /W4 /WX /ISource\MazeExplorer /FoSaved\ /Fe:Saved\TestMazeMap.exe Tools\TestMazeMapD3D12.cpp Source\MazeExplorer\Rendering\MazeMapD3D12.cpp d3d12.lib d3dcompiler.lib dxgi.lib
+Saved\TestMazeMap.exe
+```
+
+In the Development game, add `-d3d12 -MazeMapTest` to a `MazeExplorer.Boot.Launch` automation run to exercise the M key and verify that the texture is reused.
 
 ## Build from source
 

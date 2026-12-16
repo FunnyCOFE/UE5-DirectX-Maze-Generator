@@ -1,6 +1,7 @@
 #pragma once
 
 #include "GameFramework/GameModeBase.h"
+#include "Generation/MazeGenerator.h"
 #include "MazeGameMode.generated.h"
 
 class APlayerStart;
@@ -35,11 +36,14 @@ class MAZEEXPLORER_API AMazeGameMode : public AGameModeBase
 
 public:
     AMazeGameMode();
+    const FMazeLayout& GetLayout() const { return Layout; }
 
     virtual void InitGame(const FString& MapName, const FString& Options, FString& ErrorMessage) override;
     virtual AActor* FindPlayerStart_Implementation(AController* Player, const FString& IncomingName) override;
 
 private:
+    FMazeLayout Layout;
+
     UPROPERTY(Transient)
     TObjectPtr<APlayerStart> MazeStart;
 };

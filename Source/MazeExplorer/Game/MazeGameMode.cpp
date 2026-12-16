@@ -9,6 +9,7 @@
 #include "Misc/Parse.h"
 #include "Player/MazeCharacter.h"
 #include "Rendering/MazeActor.h"
+#include "Rendering/MazeMapHUD.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogMazeGame, Log, All);
 
@@ -93,6 +94,7 @@ static void LogMazePreview(const FMazeLayout& Layout)
 AMazeGameMode::AMazeGameMode()
 {
     DefaultPawnClass = AMazeCharacter::StaticClass();
+    HUDClass = AMazeMapHUD::StaticClass();
 }
 
 void AMazeGameMode::InitGame(const FString& MapName, const FString& Options, FString& ErrorMessage)
@@ -128,7 +130,6 @@ void AMazeGameMode::InitGame(const FString& MapName, const FString& Options, FSt
         UE_LOG(LogMazeGame, Error, TEXT("%s"), *ErrorMessage);
     };
 
-    FMazeLayout Layout;
     const double GenerationStart = FPlatformTime::Seconds();
     if (!MazeGenerator::TryGenerate(Launch.Size, Launch.Size, Seed, Layout))
     {

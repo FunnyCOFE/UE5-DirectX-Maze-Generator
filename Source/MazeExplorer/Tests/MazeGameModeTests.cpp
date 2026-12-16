@@ -7,11 +7,15 @@
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/PointLightComponent.h"
 #include "Engine/Engine.h"
+#include "Engine/GameViewportClient.h"
+#include "Engine/Texture2D.h"
 #include "Engine/World.h"
 #include "GameFramework/Character.h"
+#include "GameFramework/InputDeviceLibrary.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerStart.h"
 #include "HAL/FileManager.h"
+#include "InputKeyEventArgs.h"
 #include "Kismet/GameplayStatics.h"
 #include "Misc/App.h"
 #include "Misc/AutomationTest.h"
@@ -20,6 +24,7 @@
 #include "Misc/Parse.h"
 #include "ProfilingDebugging/CsvProfiler.h"
 #include "Rendering/MazeActor.h"
+#include "Rendering/MazeMapHUD.h"
 #include "Tests/AutomationCommon.h"
 #include "UnrealClient.h"
 
@@ -193,6 +198,48 @@ bool FMazeLaunchTest::RunTest(const FString& Parameters)
 {
     UWorld* World = GEngine->GetCurrentPlayWorld();
     CheckMazeWorld(*this, World);
+    if (!HasAnyErrors() && FParse::Param(FCommandLine::Get(), TEXT("MazeMapTest")))
+    {
+        auto* HUD = Cast<AMazeMapHUD>(World->GetFirstPlayerController()->GetHUD());
+        UGameViewportClient* Client = World->GetGameViewport();
+        if (!TestNotNull(TEXT("Map HUD"), HUD) || !TestNotNull(TEXT("Game viewport"), Client))
+        {
+            return false;
+        }
+        auto PressM = [Client] {
+            for (const EInputEvent Event : {IE_Pressed, IE_Released})
+            {
+                ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Client, Event] {
+                    Client->InputKey(FInputKeyEventArgs(Client->Viewport, UInputDeviceLibrary::GetDefaultInputDevice(),
+                        EKeys::M, Event, FPlatformTime::Cycles64()));
+                    return true;
+                }));
+                ADD_LATENT_AUTOMATION_COMMAND(FWaitForEngineFramesCommand(2));
+            }
+        };
+        if (!FParse::Param(FCommandLine::Get(), TEXT("MazeDX12Map")))
+        {
+            TestNull(TEXT("Default map hidden"), HUD->GetVisibleMap());
+            PressM();
+        }
+        ADD_LATENT_AUTOMATION_COMMAND(FUntilCommand([HUD] { return HUD->GetVisibleMap() != nullptr; },
+            [this] { AddError(TEXT("D3D12 map did not appear")); return true; }, 10.f));
+        auto Original = MakeShared<TWeakObjectPtr<const UTexture2D>>();
+        ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([HUD, Original] {
+            *Original = HUD->GetVisibleMap();
+            return true;
+        }));
+        PressM();
+        ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, HUD] {
+            TestNull(TEXT("M hides the map"), HUD->GetVisibleMap());
+            return true;
+        }));
+        PressM();
+        ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, HUD, Original] {
+            TestTrue(TEXT("M restores the cached map"), Original->IsValid() && HUD->GetVisibleMap() == Original->Get());
+            return true;
+        }));
+    }
     FString Directory;
 #if CSV_PROFILER
     if (FParse::Param(FCommandLine::Get(), TEXT("MazeProfile")))

@@ -22,6 +22,7 @@ Look for `LogMazeGame` in the console or the project log under `Saved/Logs`. The
 | `-MazeSize=N` | 31 | Square side in cells, including walls. Accepts integers from 5 through 101. Even sizes leave an extra wall strip at the right and bottom. |
 | `-MazeSeed=N` | Fresh random seed per world | Accepts decimal integers from −2147483648 through 2147483647, including zero. |
 | `-MazePreview` | Off | Writes one ASCII row per log line after the start is ready. Leaves the game view unchanged. |
+| `-MazeDX12Map` | Off | Opens the [minimap](../README.md#direct3d-12-minimap) on launch. Press M to toggle it. Requires Windows and Direct3D 12. |
 
 Use `=` with no spaces for numeric options. Names are case-insensitive. The last occurrence of each numeric option wins. A missing or invalid value logs a warning and restores that option's default. Omit the switch entirely to use its default without a warning.
 
