@@ -26,13 +26,8 @@
 #include "Rendering/MazeActor.h"
 #include "Rendering/MazeMapHUD.h"
 #include "Tests/AutomationCommon.h"
+#include "Tests/MazeWorldChecks.h"
 #include "UnrealClient.h"
-
-#if WITH_EDITOR
-#include "Tests/AutomationEditorCommon.h"
-#include "ToolMenus.h"
-#include "Widgets/Input/SSlider.h"
-#endif
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMazeLaunchOptionsTest, "MazeExplorer.Boot.Options",
     EAutomationTestFlags::ClientContext | EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
@@ -80,7 +75,7 @@ bool FMazeLaunchOptionsTest::RunTest(const FString& Parameters)
 }
 
 // Inspect the live world without generating a second layout or relying on wall collision.
-static void CheckMazeWorld(FAutomationTestBase& Test, UWorld* World)
+void MazeTests::CheckMazeWorld(FAutomationTestBase& Test, UWorld* World, bool bCompleteMaze)
 {
     if (!Test.TestNotNull(TEXT("Play world"), World))
     {
@@ -196,15 +191,14 @@ static void CheckMazeWorld(FAutomationTestBase& Test, UWorld* World)
         Test.AddInfo(FString::Printf(TEXT("ISM %s instances=%d"), *Batch->GetName(), Batch->GetInstanceCount()));
     }
 
-    // Finish each PIE session before starting the next one in the same editor process.
-    if (World->WorldType == EWorldType::PIE)
+    if (bCompleteMaze)
     {
         const FVector Exit = Trigger->GetComponentLocation();
         Character->SetActorLocation(FVector(Exit.X, Exit.Y, Pawn.Z), false, nullptr, ETeleportType::TeleportPhysics);
-        Test.TestTrue(TEXT("PIE exit turns green and disarms"), !Trigger->IsCollisionEnabled()
+        Test.TestTrue(TEXT("Exit turns green and disarms"), !Trigger->IsCollisionEnabled()
             && Light->GetLightColor().G > Light->GetLightColor().B);
         Test.TestTrue(TEXT("Start stays amber"), StartLight->GetLightColor().Equals(Amber));
-        Test.AddInfo(TEXT("PIE blue to green at ") + Exit.ToString());
+        Test.AddInfo(TEXT("Exit blue to green at ") + Exit.ToString());
     }
 }
 
@@ -214,7 +208,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMazeLaunchTest, "MazeExplorer.Boot.Launch",
 bool FMazeLaunchTest::RunTest(const FString& Parameters)
 {
     UWorld* World = GEngine->GetCurrentPlayWorld();
-    CheckMazeWorld(*this, World);
+    MazeTests::CheckMazeWorld(*this, World, /*bCompleteMaze=*/false);
     if (!HasAnyErrors() && FParse::Param(FCommandLine::Get(), TEXT("MazeMapTest")))
     {
         AMazeMapHUD* HUD = Cast<AMazeMapHUD>(World->GetFirstPlayerController()->GetHUD());
@@ -338,79 +332,5 @@ bool FMazeLaunchTest::RunTest(const FString& Parameters)
     }
     return true;
 }
-
-#if WITH_EDITOR
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMazeToolbarTest, "MazeExplorer.Editor.PlayToolbar",
-    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
-
-bool FMazeToolbarTest::RunTest(const FString& Parameters)
-{
-    FMazeLaunchOptions& Options = FMazeLaunchOptions::EditorOptions();
-    TGuardValue<FMazeLaunchOptions> RestoreOptions(Options, FMazeLaunchOptions{});
-    UToolMenu* Toolbar = UToolMenus::Get()->GenerateMenu("LevelEditor.LevelEditorToolBar.PlayToolBar", {});
-    const FToolMenuSection* Play = Toolbar->FindSection("Play");
-    const FToolMenuEntry* Entry = Play ? Play->FindEntry("MazeParameters") : nullptr;
-    if (!TestNotNull(TEXT("Maze controls on the Play toolbar"), Entry))
-    {
-        return false;
-    }
-
-    const TSharedRef<SWidget> Controls = Entry->MakeCustomWidget.Execute({}, {});
-    TArray<SWidget*> Sliders;
-    TFunction<void(SWidget&)> FindSliders = [&](SWidget& Widget)
-    {
-        if (Widget.GetType() == "SSlider")
-        {
-            Sliders.Add(&Widget);
-        }
-        Widget.GetChildren()->ForEachWidget(FindSliders);
-    };
-    FindSliders(Controls.Get());
-    if (!TestEqual(TEXT("Size and seed sliders"), Sliders.Num(), 2))
-    {
-        return false;
-    }
-
-    const FGeometry Geometry = FGeometry::MakeRoot(FVector2f(120.f, 20.f), FSlateLayoutTransform());
-    const TFunction<void(float)> ClickBoth = [&](float X)
-    {
-        Controls->SlatePrepass(1.f);
-        const FVector2f Point(X, 10.f);
-        for (SWidget* Slider : Sliders)
-        {
-            Slider->OnMouseButtonDown(Geometry, FPointerEvent(0, Point, Point, {}, EKeys::LeftMouseButton, 0, {}));
-        }
-    };
-    ClickBoth(60.f);
-    TestTrue(TEXT("Center selects explicit zero from random"), Options.Seed && *Options.Seed == 0);
-    ClickBoth(0.f);
-    TestTrue(TEXT("Minimum values"), Options.Size == 5 && Options.Seed && *Options.Seed == MIN_int32);
-    ClickBoth(120.f);
-    TestTrue(TEXT("Maximum values"), Options.Size == 101 && Options.Seed && *Options.Seed == MAX_int32);
-    return true;
-}
-
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMazePIETest, "MazeExplorer.Boot.PIE",
-    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
-
-bool FMazePIETest::RunTest(const FString& Parameters)
-{
-    for (int32 Session = 0; Session < 2; ++Session)
-    {
-        ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
-        ADD_LATENT_AUTOMATION_COMMAND(FUntilCommand([] {
-            return GEditor->PlayWorld && GEditor->PlayWorld->GetTimeSeconds() > 0.5;
-        }, [this] { AddError(TEXT("PIE did not start")); return true; }, 30.f));
-        ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this] {
-            CheckMazeWorld(*this, GEditor->PlayWorld);
-            return true;
-        }));
-        ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
-        ADD_LATENT_AUTOMATION_COMMAND(FUntilCommand([] { return !GEditor->PlayWorld; },
-            [this] { AddError(TEXT("PIE did not end")); return true; }, 30.f));
-    }
-    return true;
-}
-#endif
 
 #endif

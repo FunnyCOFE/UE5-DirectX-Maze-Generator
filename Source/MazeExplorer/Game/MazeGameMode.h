@@ -7,7 +7,7 @@
 class APlayerStart;
 class AMazeActor;
 
-struct FMazeLaunchOptions
+struct MAZEEXPLORER_API FMazeLaunchOptions
 {
     static constexpr int32 DefaultSize = 31;
     static constexpr int32 MinSize = 5;

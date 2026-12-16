@@ -14,18 +14,13 @@ public class MazeExplorer : ModuleRules
                 RuntimeDependencies.Add("$(EngineDir)/Content/Automation/Report-Template.html", StagedFileType.UFS);
             }
         }
-        PrivateIncludePaths.Add(ModuleDirectory);
-        PrivateDependencyModuleNames.AddRange(new[] {
-            "Core", "CoreUObject", "Engine", "InputCore", "EnhancedInput"
-        });
+        PublicIncludePaths.Add(ModuleDirectory);
+        PublicDependencyModuleNames.AddRange(new[] { "Core", "CoreUObject", "Engine" });
+        PrivateDependencyModuleNames.AddRange(new[] { "InputCore", "EnhancedInput" });
         if (Target.Platform == UnrealTargetPlatform.Win64)
         {
             PrivateDependencyModuleNames.AddRange(new[] { "RHI", "RenderCore", "D3D12RHI", "DX12" });
             PublicSystemLibraries.Add("d3dcompiler.lib");
-        }
-        if (Target.bBuildEditor)
-        {
-            PrivateDependencyModuleNames.AddRange(new[] { "UnrealEd", "Slate", "SlateCore", "ToolMenus" });
         }
     }
 }

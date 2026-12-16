@@ -4,7 +4,8 @@
     "Category": "Games",
     "Description": "",
     "Modules": [
-        { "Name": "MazeExplorer", "Type": "Runtime", "LoadingPhase": "Default" }
+        { "Name": "MazeExplorer", "Type": "Runtime", "LoadingPhase": "Default" },
+        { "Name": "MazeExplorerEditor", "Type": "Editor", "LoadingPhase": "PostEngineInit" }
     ],
     "Plugins": [
         { "Name": "EnhancedInput", "Enabled": true },
